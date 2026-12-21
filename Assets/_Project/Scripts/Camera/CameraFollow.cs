@@ -1,142 +1,119 @@
 using UnityEngine;
 using JumpUp.Core;
+using JumpUp.Player;
 
 namespace JumpUp.CameraSystem
 {
-    /// <summary>
-    /// Controls vertical camera tracking for the endless jumper.
-    /// The camera strictly ascends, tracking the player's highest altitude, and never moves down.
-    /// Provides screen boundary dimensions and bottom-screen death detection.
-    /// Compatible with Unity 6.3.
-    /// </summary>
-    [RequireComponent(typeof(UnityEngine.Camera))]
+    [RequireComponent(typeof(Camera))]
     [DefaultExecutionOrder(-50)]
     public class CameraFollow : MonoBehaviour
     {
         public static CameraFollow Instance { get; private set; }
 
-        [Header("Target Tracking")]
-        [SerializeField] private Transform target;
-        [Tooltip("Vertical offset from screen center so the player stays in the lower half of the screen.")]
-        [SerializeField] private float verticalOffset = 1.5f;
-        [Tooltip("Smooth time for vertical camera dampening.")]
-        [SerializeField] private float smoothTime = 0.15f;
+        [Header("Framing")]
+        [SerializeField] private float verticalOffset = 2.0f;
+        [Tooltip("Waktu penghalusan. Lebih besar = lebih mengalir, lebih lambat.")]
+        [SerializeField] private float smoothTime = 0.28f;
+        [Tooltip("Batas kecepatan kamera (unit/detik). Mencegah lompatan mendadak.")]
+        [SerializeField] private float maxCameraSpeed = 14f;
+        [Tooltip("Bagian kenaikan player di atas floor yang diikuti kamera.")]
+        [Range(0f, 1f)][SerializeField] private float ascentFollow = 0.45f;
+        [Tooltip("Jarak minimum awan pijakan tertinggi di atas tepi bawah layar.")]
+        [SerializeField] private float minCloudVisibleMargin = 1.0f;
+        [SerializeField] private float deathMargin = 0.9f;
 
-        [Header("Death Boundary")]
-        [Tooltip("Distance below the camera viewport bottom before triggering game over.")]
-        [SerializeField] private float deathThreshold = 1.0f;
+        [Header("Shake")]
+        [SerializeField] private float shakeDecay = 6f;
 
-        private UnityEngine.Camera cam;
-        private float currentVelocityY;
-        private float highestCameraY;
-        private bool isTracking = true;
+        public float HalfHeight => GameViewport.OrthoSize;
+        public float HalfWidth => HalfHeight * GameViewport.TargetAspect;
+        public float CamY => camY;
+        public float LeftBoundX => -HalfWidth;
+        public float RightBoundX => HalfWidth;
+        public float TopBoundY => camY + HalfHeight;
+        public float BottomBoundY => camY - HalfHeight;
+        public float DeathY => landingFloor - HalfHeight - deathMargin;
 
-        public UnityEngine.Camera Cam => cam;
-        public Transform Target => target;
+        private Transform target;
+        private float camY, landingFloor, velY, shake;
+        private bool initialized;
 
-        public float OrthographicSize => cam != null ? cam.orthographicSize : 5f;
-        public float AspectRatio => cam != null ? cam.aspect : (9f / 16f);
-
-        public float HalfHeight => OrthographicSize;
-        public float HalfWidth => HalfHeight * AspectRatio;
-
-        public float LeftBoundX => transform.position.x - HalfWidth;
-        public float RightBoundX => transform.position.x + HalfWidth;
-        public float TopBoundY => transform.position.y + HalfHeight;
-        public float BottomBoundY => transform.position.y - HalfHeight;
-        public float DeathY => BottomBoundY - deathThreshold;
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        private static void ResetStatics() => Instance = null;
 
         private void Awake()
         {
-            if (Instance != null && Instance != this)
-            {
-                Destroy(gameObject);
-                return;
-            }
-
             Instance = this;
-            cam = GetComponent<UnityEngine.Camera>();
-            highestCameraY = transform.position.y;
+            camY = transform.position.y;
+            landingFloor = camY;
         }
+
+        private void OnDestroy() { if (Instance == this) Instance = null; }
 
         private void Start()
         {
-            if (target != null)
+            var p = PlayerController.Instance;
+            if (p != null)
             {
-                // Align initial camera position so player is placed lower in the view
-                float targetY = target.position.y - verticalOffset;
-                if (targetY > highestCameraY)
-                {
-                    highestCameraY = targetY;
-                }
-                Vector3 pos = transform.position;
-                pos.y = highestCameraY;
-                transform.position = pos;
+                target = p.transform;
+                landingFloor = p.FeetY + verticalOffset;
+                camY = landingFloor;
+                velY = 0f;
+                initialized = true;
             }
         }
 
-        private void OnEnable()
+        public void NotifyLanding(float platformTopY)
         {
-            GameManager.OnGameOver += HandleGameOver;
+            float f = platformTopY + verticalOffset;
+            if (f > landingFloor) landingFloor = f;
+            if (!initialized)
+            {
+                initialized = true;
+                camY = landingFloor;
+                velY = 0f;
+            }
         }
 
-        private void OnDisable()
-        {
-            GameManager.OnGameOver -= HandleGameOver;
-        }
+        public void AddShake(float amount) => shake = Mathf.Min(0.55f, shake + amount);
 
         private void LateUpdate()
         {
-            if (!isTracking || target == null) return;
+            var p = PlayerController.Instance;
+            if (p == null) return;
+            if (target == null) target = p.transform;
 
-            // Check if player has fallen below the camera death threshold
-            if (target.position.y < DeathY)
+            var gm = GameManager.Instance;
+            if (gm != null && (gm.IsPlaying || gm.IsReady))
             {
-                GameManager.Instance?.TriggerGameOver();
-                return;
+                float live = p.FeetY + verticalOffset;
+                float excess = Mathf.Max(0f, live - landingFloor);
+
+                // Batas atas: awan pijakan tertinggi tidak boleh keluar dari bawah layar.
+                float headroom = Mathf.Max(0f, HalfHeight - verticalOffset - minCloudVisibleMargin);
+                float goal = landingFloor + Mathf.Min(excess * ascentFollow, headroom);
+
+                // Satu-satunya penggerak kamera. Tanpa clamp, tanpa teleport.
+                camY = Mathf.SmoothDamp(camY, goal, ref velY, smoothTime,
+                                        maxCameraSpeed, Time.deltaTime);
             }
 
-            // Only track upwards
-            float desiredTargetY = target.position.y - verticalOffset;
-            if (desiredTargetY > highestCameraY)
-            {
-                highestCameraY = desiredTargetY;
-            }
+            shake = Mathf.Lerp(shake, 0f, shakeDecay * Time.deltaTime);
+            float sx = Random.Range(-1f, 1f) * shake;
+            float sy = Random.Range(-1f, 1f) * shake;
+            transform.position = new Vector3(sx, camY + sy, -10f);
 
-            Vector3 currentPos = transform.position;
-            float newY = Mathf.SmoothDamp(currentPos.y, highestCameraY, ref currentVelocityY, smoothTime);
-            transform.position = new Vector3(currentPos.x, newY, currentPos.z);
+            if (gm != null && gm.IsPlaying && p.FeetY < DeathY) gm.TriggerGameOver();
         }
 
-        public void SetTarget(Transform newTarget)
+        private void OnDrawGizmosSelected()
         {
-            target = newTarget;
-            if (target != null)
-            {
-                float targetY = target.position.y - verticalOffset;
-                if (targetY > highestCameraY)
-                {
-                    highestCameraY = targetY;
-                }
-            }
-        }
-
-        private void HandleGameOver()
-        {
-            isTracking = false;
-        }
-
-        private void OnDrawGizmos()
-        {
-            if (cam == null) cam = GetComponent<UnityEngine.Camera>();
-            if (cam == null) return;
-
+            float hh = GameViewport.OrthoSize, hw = hh * GameViewport.TargetAspect;
+            float y = landingFloor - hh - deathMargin;
             Gizmos.color = Color.red;
-            float deathLineY = BottomBoundY - deathThreshold;
-            Gizmos.DrawLine(new Vector3(LeftBoundX - 2f, deathLineY, 0f), new Vector3(RightBoundX + 2f, deathLineY, 0f));
-
+            Gizmos.DrawLine(new Vector3(-hw, y, 0f), new Vector3(hw, y, 0f));
             Gizmos.color = Color.cyan;
-            Gizmos.DrawWireCube(new Vector3(transform.position.x, transform.position.y, 0f), new Vector3(HalfWidth * 2f, HalfHeight * 2f, 0.1f));
+            Gizmos.DrawWireCube(new Vector3(0f, camY, 0f), new Vector3(hw * 2f, hh * 2f, 0f));
         }
     }
 }

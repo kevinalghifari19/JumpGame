@@ -4,138 +4,104 @@ using UnityEngine.SceneManagement;
 
 namespace JumpUp.Core
 {
-    /// <summary>
-    /// Represents the high-level states of the game.
-    /// </summary>
-    public enum GameState
-    {
-        Ready,
-        Playing,
-        GameOver
-    }
+    public enum GameState { Ready, Playing, Paused, GameOver }
 
-    /// <summary>
-    /// Central manager controlling game loop states, lifecycle events, and scene transitions.
-    /// Compatible with Unity 6.3.
-    /// </summary>
-    [DefaultExecutionOrder(-100)]
-    public class GameManager : MonoBehaviour
+    [DefaultExecutionOrder(-200)]
+    public sealed class GameManager : MonoBehaviour
     {
         public static GameManager Instance { get; private set; }
-
-        [Header("State")]
-        [SerializeField] private GameState currentState = GameState.Ready;
-
-        public GameState CurrentState => currentState;
-        public bool IsPlaying => currentState == GameState.Playing;
-
-        [Header("Configuration")]
-        [Tooltip("Target frame rate for smooth 2D gameplay.")]
-        [SerializeField] private int targetFrameRate = 60;
-
         public static event Action<GameState> OnStateChanged;
         public static event Action OnGameStarted;
         public static event Action OnGameOver;
-        public static event Action OnGameRestarted;
+
+        [SerializeField] private GameState currentState = GameState.Ready;
+        public GameState State => currentState;
+        public bool IsPlaying  => currentState == GameState.Playing;
+        public bool IsPaused   => currentState == GameState.Paused;
+        public bool IsGameOver => currentState == GameState.GameOver;
+        public bool IsReady    => currentState == GameState.Ready;
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        private static void ResetStatics()
+        {
+            Instance = null;
+            OnStateChanged = null; OnGameStarted = null; OnGameOver = null;
+        }
 
         private void Awake()
         {
-            Time.timeScale = 1f;
-
-            if (Instance != null && Instance != this)
-            {
-                Destroy(gameObject);
-                return;
-            }
-
+            if (Instance != null && Instance != this) { Destroy(gameObject); return; }
             Instance = this;
-            Application.targetFrameRate = targetFrameRate;
+            Time.timeScale = 1f;
+            Time.fixedDeltaTime = 1f / 60f;
+            QualitySettings.vSyncCount = 0;
+            Application.targetFrameRate = 60;
+            currentState = GameState.Ready;
         }
 
-        private void OnDestroy()
+        private void OnDestroy() { if (Instance == this) Instance = null; }
+
+        // Dipaksa broadcast supaya listener selalu dapat state awal.
+        private void Start() => OnStateChanged?.Invoke(currentState);
+
+        private void Update()
         {
-            if (Instance == this)
-            {
-                Instance = null;
-            }
+            var kb = UnityEngine.InputSystem.Keyboard.current;
+            var gp = UnityEngine.InputSystem.Gamepad.current;
+            bool pausePressed = (kb != null && (kb.escapeKey.wasPressedThisFrame ||
+                                                kb.pKey.wasPressedThisFrame))
+                             || (gp != null && gp.startButton.wasPressedThisFrame);
+            if (pausePressed && (IsPlaying || IsPaused)) TogglePause();
         }
 
-        private void Start()
+        private void OnApplicationFocus(bool focus)
         {
-            SetState(GameState.Ready);
+            if (!focus && IsPlaying) SetState(GameState.Paused);
         }
 
-        /// <summary>
-        /// Transitions to a new game state.
-        /// </summary>
-        public void SetState(GameState newState)
-        {
-            if (currentState == newState) return;
-
-            currentState = newState;
-            OnStateChanged?.Invoke(currentState);
-
-            switch (currentState)
-            {
-                case GameState.Ready:
-                    Time.timeScale = 1f;
-                    break;
-
-                case GameState.Playing:
-                    Time.timeScale = 1f;
-                    OnGameStarted?.Invoke();
-                    break;
-
-                case GameState.GameOver:
-                    OnGameOver?.Invoke();
-                    break;
-            }
-        }
-
-        /// <summary>
-        /// Starts the game session from the Ready state.
-        /// </summary>
         public void StartGame()
         {
-            if (currentState == GameState.Ready)
-            {
-                SetState(GameState.Playing);
-            }
+            if (!IsReady) return;
+            SetState(GameState.Playing);
+            OnGameStarted?.Invoke();
         }
 
-        /// <summary>
-        /// Triggers player defeat and transitions to GameOver state.
-        /// </summary>
+        public void TogglePause()
+        {
+            if (IsPlaying) SetState(GameState.Paused);
+            else if (IsPaused) SetState(GameState.Playing);
+        }
+
         public void TriggerGameOver()
         {
-            if (currentState == GameState.Playing || currentState == GameState.Ready)
-            {
-                SetState(GameState.GameOver);
-            }
+            if (IsGameOver || IsReady) return;
+            SetState(GameState.GameOver);
+            OnGameOver?.Invoke();
         }
 
-        /// <summary>
-        /// Restarts the game session reliably. Restores time scale to 1.0f and reloads the current scene.
-        /// </summary>
         public void RestartGame()
         {
-            Debug.Log("[GameManager] Restarting game session...");
             Time.timeScale = 1f;
-            OnGameRestarted?.Invoke();
+            var s = SceneManager.GetActiveScene();
+            if (s.buildIndex >= 0) SceneManager.LoadScene(s.buildIndex);
+            else SceneManager.LoadScene(s.name);
+        }
 
-            Scene current = SceneManager.GetActiveScene();
-            if (current.buildIndex >= 0)
-            {
-                SceneManager.LoadScene(current.buildIndex);
-            }
-            else if (!string.IsNullOrEmpty(current.name))
-            {
-                SceneManager.LoadScene(current.name);
-            }
-            else
-            {
-                SceneManager.LoadScene("GameScene");
-            }
+        public void QuitGame()
+        {
+#if UNITY_EDITOR
+            UnityEditor.EditorApplication.isPlaying = false;
+#else
+            Application.Quit();
+#endif
+        }
+
+        private void SetState(GameState next)
+        {
+            if (currentState == next) return;
+            currentState = next;
+            Time.timeScale = next == GameState.Paused ? 0f : 1f;
+            OnStateChanged?.Invoke(next);
         }
     }
 }

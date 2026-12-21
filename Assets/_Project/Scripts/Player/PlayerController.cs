@@ -1,415 +1,394 @@
-using System;
 using UnityEngine;
-using UnityEngine.InputSystem;
 using JumpUp.Core;
-using JumpUp.CameraSystem;
 using JumpUp.Platforms;
+using JumpUp.CameraSystem;
+using JumpUp.Audio;
 
 namespace JumpUp.Player
 {
-    /// <summary>
-    /// Handles player horizontal movement, jumping physics, screen wrap-around, and platform interactions.
-    /// Uses Unity New Input System and Unity 2D Physics.
-    /// Compatible with Unity 6.3.
-    /// </summary>
-    [RequireComponent(typeof(Rigidbody2D), typeof(Collider2D))]
+    [DefaultExecutionOrder(-20)]
+    [RequireComponent(typeof(Rigidbody2D), typeof(BoxCollider2D))]
     public class PlayerController : MonoBehaviour
     {
-        [Header("Movement Settings")]
-        [Tooltip("Horizontal movement speed.")]
-        [SerializeField] private float moveSpeed = 8.5f;
+        public static PlayerController Instance { get; private set; }
 
-        [Tooltip("Default upward impulse applied when landing on a standard platform.")]
-        [SerializeField] private float defaultJumpForce = 12.5f;
+        [Header("Bounce")]
+        [SerializeField] private float bounceVelocity = 20f;
+        [SerializeField] private float gravityScale = 4.2f;
 
-        [Tooltip("Horizontal acceleration smoothing factor.")]
-        [SerializeField] private float acceleration = 25f;
+        [Header("Steering")]
+        [SerializeField] private float maxSpeed = 12.5f;
+        [SerializeField] private float acceleration = 95f;
+        [SerializeField] private float deceleration = 120f;
+        [SerializeField] private float turnBoost = 1.8f;
+        [SerializeField] private float wrapMargin = 0.5f;
 
-        [Header("Screen Wrapping")]
-        [Tooltip("Margin added beyond camera viewport bounds before wrapping player.")]
-        [SerializeField] private float wrapMargin = 0.4f;
-
-        [Header("Input Configuration")]
-        [Tooltip("Optional Input Action Reference for movement (e.g. Player/Move). If unassigned, direct keyboard/touch inputs will be used.")]
-        [SerializeField] private InputActionReference moveActionReference;
-
-        [Header("Visuals")]
+        [Header("Visual")]
+        [SerializeField] private Transform visual;
         [SerializeField] private SpriteRenderer spriteRenderer;
-        [Tooltip("Tilt angle when moving sideways.")]
-        [SerializeField] private float tiltAngle = 10f;
+        [SerializeField] private Sprite[] idleFrames;
+        [SerializeField] private Sprite[] jumpFrames;
+        [SerializeField] private float idleFps = 6f;
+        [SerializeField] private float jumpFps = 14f;
+        [SerializeField] private float maxTilt = 12f;
+        [SerializeField] private float tiltLerp = 14f;
+        [SerializeField] private float scaleLerp = 13f;
 
-        [Header("Jump Settings")]
-        [Tooltip("Grace period (seconds) after leaving a platform where SPACE jump is still allowed (coyote time).")]
-        [SerializeField] private float coyoteTime = 0.12f;
+        [Header("Camera Feedback")]
+        [SerializeField] private float thornShake = 0.34f;
 
-        public static event Action<float> OnPlayerJumped;
-        public static event Action OnPlayerDied;
+        [Header("Landing")]
+        [Tooltip("Toleransi JARAK, bukan waktu. 0.05 unit ≈ 1.6 pixel.")]
+        [SerializeField] private float landTolerance = 0.05f;
+        [Tooltip("Pelebaran tepi awan saat uji sejajar horizontal. 0.10 unit ≈ 3 pixel.")]
+        [SerializeField] private float edgeGrace = 0.10f;
+        [SerializeField] private bool debugLog = false;
+
+        public float Gravity => Mathf.Abs(Physics2D.gravity.y) * gravityScale;
+        public float MaxJumpHeight => bounceVelocity * bounceVelocity / (2f * Gravity);
+        public float MaxSpeed => maxSpeed;
+        public float Acceleration => acceleration;
+        public float FeetY => rb.position.y + FeetOffset;
+
+        private float FeetOffset => (col.offset.y - col.size.y * 0.5f) * transform.lossyScale.y;
+        private float HalfW => col.size.x * 0.5f * transform.lossyScale.x;
+        private float BodyH => col.size.y * transform.lossyScale.y;
 
         private Rigidbody2D rb;
-        private Collider2D col;
-        private float horizontalInput;
-        private float currentHorizontalVelocity;
-        private bool isDead;
+        private BoxCollider2D col;
+        private float inputX, facing = 1f, animTimer, prevFeet, prevX;
+        private Vector2 visualScale = Vector2.one;
+        private bool dead;
+        private int frameIndex;
 
-        // Grounded tracking — platforms use isTrigger=true so we detect via OnTrigger callbacks
-        private bool isGrounded;
-        private float lastGroundedTime;
-        private Platform currentPlatform; // The platform the player is currently standing on
-
-        /// <summary>
-        /// Unity 6.3 uses linearVelocity for Rigidbody2D.
-        /// </summary>
-        /// <remarks>Wrapped for forward compatibility with older Unity versions.</remarks>
-        public Vector2 Velocity
-        {
-            get
-            {
-#if UNITY_6000_0_OR_NEWER
-                return rb.linearVelocity;
-#else
-                return rb.velocity;
-#endif
-            }
-            set
-            {
-#if UNITY_6000_0_OR_NEWER
-                rb.linearVelocity = value;
-#else
-                rb.velocity = value;
-#endif
-            }
-        }
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        private static void ResetStatics() => Instance = null;
 
         private void Awake()
         {
+            Instance = this;
             rb = GetComponent<Rigidbody2D>();
-            col = GetComponent<Collider2D>();
-            if (spriteRenderer == null)
-            {
-                spriteRenderer = GetComponentInChildren<SpriteRenderer>();
-            }
-
-            // Ensure player physics configuration
-            rb.gravityScale = 2.5f;
+            col = GetComponent<BoxCollider2D>();
+            rb.bodyType = RigidbodyType2D.Kinematic;
+            rb.gravityScale = gravityScale;
+            rb.linearDamping = 0f;
             rb.collisionDetectionMode = CollisionDetectionMode2D.Continuous;
             rb.interpolation = RigidbodyInterpolation2D.Interpolate;
             rb.constraints = RigidbodyConstraints2D.FreezeRotation;
+            if (visual == null)
+            {
+                Transform t = transform.Find("Visual");
+                visual = t != null ? t : (transform.childCount > 0 ? transform.GetChild(0) : null);
+            }
+            if (spriteRenderer == null && visual != null)
+                spriteRenderer = visual.GetComponent<SpriteRenderer>();
+
+            // Player tidak boleh punya Platform / Effector.
+            Platform stray = GetComponent<Platform>();
+            if (stray != null)
+            {
+                Debug.LogError("[Player] Ada komponen Platform di Player! Hapus komponen itu.");
+                stray.enabled = false;
+            }
+            PlatformEffector2D strayEff = GetComponent<PlatformEffector2D>();
+            if (strayEff != null)
+            {
+                Debug.LogError("[Player] Ada PlatformEffector2D di Player! Hapus komponen itu.");
+                strayEff.enabled = false;
+            }
         }
 
-        private void Start()
-        {
-            ScoreManager.Instance?.InitializeStartingHeight(transform.position.y);
-        }
+        private void OnDestroy() { if (Instance == this) Instance = null; }
 
         private void OnEnable()
         {
-            moveActionReference?.action?.Enable();
-            GameManager.OnGameOver += HandleGameOver;
+            GameManager.OnGameStarted += HandleStart;
+            GameManager.OnGameOver += HandleDeath;
         }
 
         private void OnDisable()
         {
-            moveActionReference?.action?.Disable();
-            GameManager.OnGameOver -= HandleGameOver;
+            GameManager.OnGameStarted -= HandleStart;
+            GameManager.OnGameOver -= HandleDeath;
+        }
+
+        private void Start()
+        {
+            prevFeet = FeetY;
+            prevX = rb.position.x;
+            ScoreManager.Instance?.InitializeStartingHeight(FeetY);
+            CameraFollow.Instance?.NotifyLanding(FeetY);
+        }
+
+        public float AirTimeToHeight(float h)
+        {
+            float disc = bounceVelocity * bounceVelocity - 2f * Gravity * h;
+            return disc < 0f ? -1f : (bounceVelocity + Mathf.Sqrt(disc)) / Gravity;
+        }
+
+        private void HandleStart()
+        {
+            rb.bodyType = RigidbodyType2D.Dynamic;
+            prevFeet = FeetY;
+            prevX = rb.position.x;
+            Bounce(1f);
         }
 
         private void Update()
         {
-            if (isDead) return;
-
-            // Refresh isGrounded from coyote time (OnTriggerStay2D sets lastGroundedTime each frame)
-            isGrounded = (Time.time - lastGroundedTime) < coyoteTime;
-
-            // Clear grounded flag once player is moving upward fast enough (just launched)
-            if (Velocity.y > 0.5f)
-            {
-                isGrounded = false;
-                lastGroundedTime = -100f;
-                currentPlatform = null;
-            }
-
             ReadInput();
-            HandleScreenWrap();
             UpdateVisuals();
+            UpdateAnimation();
+        }
 
-            // Notify score system of player's vertical progress
-            if (GameManager.Instance != null && GameManager.Instance.IsPlaying)
+        private void ReadInput()
+        {
+            var gm = GameManager.Instance;
+            var kb = UnityEngine.InputSystem.Keyboard.current;
+            var gp = UnityEngine.InputSystem.Gamepad.current;
+
+            if (gm != null && gm.IsReady)
             {
-                ScoreManager.Instance?.UpdateHeight(transform.position.y);
+                if ((kb != null && kb.anyKey.wasPressedThisFrame) ||
+                    (gp != null && gp.buttonSouth.wasPressedThisFrame))
+                {
+                    AudioManager.Instance?.PlayStart();
+                    gm.StartGame();
+                }
+                inputX = 0f;
+                return;
             }
+            if (gm == null || !gm.IsPlaying || dead) { inputX = 0f; return; }
+
+            float x = 0f;
+            if (kb != null)
+            {
+                if (kb.aKey.isPressed || kb.leftArrowKey.isPressed) x -= 1f;
+                if (kb.dKey.isPressed || kb.rightArrowKey.isPressed) x += 1f;
+            }
+            if (gp != null)
+            {
+                float gx = gp.leftStick.ReadValue().x;
+                if (Mathf.Abs(gx) > 0.2f) x = gx;
+            }
+            inputX = Mathf.Clamp(x, -1f, 1f);
         }
 
         private void FixedUpdate()
         {
-            if (isDead) return;
+            var gm = GameManager.Instance;
+            if (gm == null || !gm.IsPlaying || dead)
+            {
+                prevFeet = FeetY; prevX = rb.position.x; return;
+            }
 
-            ApplyPlatformMovement();
-            ApplyHorizontalMovement();
+            Vector2 v = rb.linearVelocity;
+            float target = inputX * maxSpeed;
+            float rate = Mathf.Abs(inputX) > 0.01f ? acceleration : deceleration;
+            if (Mathf.Abs(v.x) > 0.1f && Mathf.Abs(inputX) > 0.01f &&
+                Mathf.Sign(inputX) != Mathf.Sign(v.x)) rate *= turnBoost;
+            v.x = Mathf.MoveTowards(v.x, target, rate * Time.fixedDeltaTime);
+            rb.linearVelocity = v;
+
+            SweepPlatforms(prevFeet, FeetY, prevX, rb.position.x);
+            prevFeet = FeetY;
+            prevX = rb.position.x;
+
+            ScoreManager.Instance?.ReportHeight(FeetY);
+            Wrap();
         }
 
-        /// <summary>
-        /// Carries the player smoothly along with the moving platform they are standing on.
-        /// Transfers both horizontal and vertical displacements from Platform.FrameDelta.
-        /// </summary>
-        private void ApplyPlatformMovement()
+        // Uji sapuan: vertikal memakai interval (kebal tunneling),
+        // horizontal memakai gabungan posisi lama+baru player DAN platform.
+        private void SweepPlatforms(float fromFeet, float toFeet, float fromX, float toX)
         {
-            if (!isGrounded || currentPlatform == null) return;
+            if (dead) return;
 
-            Vector2 delta = currentPlatform.FrameDelta;
-            if (delta.sqrMagnitude > 0.0000001f)
+            float halfW = HalfW + edgeGrace;
+            float bodyH = BodyH;
+            float pLoX = Mathf.Min(fromX, toX) - halfW;
+            float pHiX = Mathf.Max(fromX, toX) + halfW;
+            float loY = Mathf.Min(fromFeet, toFeet);
+            float hiY = Mathf.Max(fromFeet, toFeet) + bodyH;
+            bool falling = rb.linearVelocity.y <= 0.01f;
+
+            Platform land = null;
+            float landTop = float.NegativeInfinity;
+
+            for (int i = 0; i < Platform.Active.Count; i++)
             {
-                rb.position += delta;
+                Platform p = Platform.Active[i];
+                if (p == null) continue;
+
+                bool hOverlap = pHiX >= p.SweptLeftX && pLoX <= p.SweptRightX;
+
+                if (p.IsDeadly)
+                {
+                    if (!hOverlap) continue;
+                    if (hiY >= p.BottomY && loY <= p.TopY) { KillByThorn(p); return; }
+                    continue;
+                }
+
+                if (!falling) continue;
+
+                float top = p.TopY;
+                bool vCross = fromFeet >= top - landTolerance && toFeet <= top;
+                if (!vCross) continue;
+
+                if (!hOverlap)
+                {
+                    if (debugLog)
+                        Debug.Log($"[Miss-X] {p.name} type={p.Type} top={top:F3} " +
+                                  $"playerX=[{pLoX:F2},{pHiX:F2}] platX=[{p.SweptLeftX:F2},{p.SweptRightX:F2}]");
+                    continue;
+                }
+                if (!p.IsSolid)
+                {
+                    if (debugLog)
+                        Debug.Log($"[Miss-Solid] {p.name} type={p.Type} top={top:F3} sedang Hidden");
+                    continue;
+                }
+                if (top > landTop) { landTop = top; land = p; }
             }
+
+            if (land != null) LandOn(land, landTop, fromFeet, toFeet);
         }
 
-        /// <summary>
-        /// Reads input across New Input System: Action reference, Keyboard, Gamepad, Touch, and Mouse.
-        /// </summary>
-        private void ReadInput()
+        private void LandOn(Platform p, float top, float fromFeet, float toFeet)
         {
-            float inputX = 0f;
+            Vector2 pos = rb.position;
+            pos.y = top - FeetOffset;
+            rb.position = pos;
+            prevFeet = FeetY;
 
-            // 1. Check InputActionReference if assigned
-            if (moveActionReference != null && moveActionReference.action != null && moveActionReference.action.enabled)
-            {
-                Vector2 val = moveActionReference.action.ReadValue<Vector2>();
-                if (Mathf.Abs(val.x) > 0.05f)
-                {
-                    inputX = val.x;
-                }
-            }
+            CameraFollow.Instance?.NotifyLanding(top);
+            ScoreManager.Instance?.ReportLanding(top);         
+            Bounce(p.BounceMultiplier);
+            p.OnBounced();
 
-            // 2. Direct Keyboard fallback
-            if (Mathf.Abs(inputX) < 0.05f && Keyboard.current != null)
-            {
-                if (Keyboard.current.aKey.isPressed || Keyboard.current.leftArrowKey.isPressed)
-                {
-                    inputX -= 1f;
-                }
-                if (Keyboard.current.dKey.isPressed || Keyboard.current.rightArrowKey.isPressed)
-                {
-                    inputX += 1f;
-                }
-            }
-
-            // 3. Direct Gamepad fallback
-            if (Mathf.Abs(inputX) < 0.05f && Gamepad.current != null)
-            {
-                float stickX = Gamepad.current.leftStick.x.ReadValue();
-                if (Mathf.Abs(stickX) > 0.15f) inputX = stickX;
-                if (Gamepad.current.dpad.left.isPressed) inputX -= 1f;
-                if (Gamepad.current.dpad.right.isPressed) inputX += 1f;
-            }
-
-            // 4. Touch / Mouse screen side tap for Mobile & Desktop
-            if (Mathf.Abs(inputX) < 0.05f)
-            {
-                if (Touchscreen.current != null && Touchscreen.current.primaryTouch.press.isPressed)
-                {
-                    Vector2 touchPos = Touchscreen.current.primaryTouch.position.ReadValue();
-                    inputX = touchPos.x < (Screen.width * 0.5f) ? -1f : 1f;
-                }
-                else if (Mouse.current != null && Mouse.current.leftButton.isPressed)
-                {
-                    Vector2 mousePos = Mouse.current.position.ReadValue();
-                    inputX = mousePos.x < (Screen.width * 0.5f) ? -1f : 1f;
-                }
-            }
-
-            horizontalInput = Mathf.Clamp(inputX, -1f, 1f);
-
-            // Auto-start game from Ready state upon receiving first input (horizontal or Space)
-            bool isReadyState = GameManager.Instance != null && GameManager.Instance.CurrentState == GameState.Ready;
-
-            if (Mathf.Abs(horizontalInput) > 0.1f && isReadyState)
-            {
-                GameManager.Instance.StartGame();
-            }
-
-            // ── SPACE key jump ──────────────────────────────────────────────
-            if (Keyboard.current != null && Keyboard.current.spaceKey.wasPressedThisFrame)
-            {
-                // Auto-start from Ready state on Space press
-                if (isReadyState)
-                {
-                    GameManager.Instance.StartGame();
-                }
-
-                // Apply jump when grounded (or within coyote time) and game is playing
-                bool effectivelyGrounded = isGrounded || (Time.time - lastGroundedTime < coyoteTime);
-                bool isPlaying = GameManager.Instance != null && GameManager.Instance.IsPlaying;
-
-                if (effectivelyGrounded && isPlaying)
-                {
-                    // Read platform-specific jump multiplier (Spring platforms boost force)
-                    float multiplier = currentPlatform != null ? currentPlatform.BounceMultiplier : 1.0f;
-
-                    // Reset grounded flag immediately so we can't double-jump while still in trigger
-                    isGrounded = false;
-                    lastGroundedTime = -100f; // Exhaust coyote window
-                    currentPlatform = null;
-
-                    Bounce(multiplier);
-                }
-            }
-
-            // Also support Gamepad south button (A/Cross) as jump
-            if (Gamepad.current != null && Gamepad.current.buttonSouth.wasPressedThisFrame)
-            {
-                bool effectivelyGrounded = isGrounded || (Time.time - lastGroundedTime < coyoteTime);
-                bool isPlaying = GameManager.Instance != null && GameManager.Instance.IsPlaying;
-
-                if (effectivelyGrounded && isPlaying)
-                {
-                    float multiplier = currentPlatform != null ? currentPlatform.BounceMultiplier : 1.0f;
-                    isGrounded = false;
-                    lastGroundedTime = -100f;
-                    currentPlatform = null;
-                    Bounce(multiplier);
-                }
-            }
+            if (debugLog)
+                Debug.Log($"[Land] {p.name} type={p.Type} top={top:F3} " +
+                          $"from={fromFeet:F3} to={toFeet:F3} mult={p.BounceMultiplier:F2}");
         }
 
-        private void ApplyHorizontalMovement()
+        private void KillByThorn(Platform p)
         {
-            float targetVelocityX = horizontalInput * moveSpeed;
-            float newVelocityX = Mathf.MoveTowards(Velocity.x, targetVelocityX, acceleration * Time.fixedDeltaTime);
-            Velocity = new Vector2(newVelocityX, Velocity.y);
+            if (dead) return;
+            p.OnDeathTouch();
+            AudioManager.Instance?.PlayHazard();
+            CameraFollow.Instance?.AddShake(thornShake);
+            GameManager.Instance?.TriggerGameOver();
         }
 
-        /// <summary>
-        /// Wraps player position around left and right edges of the camera viewport.
-        /// </summary>
-        private void HandleScreenWrap()
+        private void OnTriggerEnter2D(Collider2D other)
         {
-            float leftBound = -3f;
-            float rightBound = 3f;
+            var gm = GameManager.Instance;
+            if (gm == null || !gm.IsPlaying || dead) return;
+            var plat = other.GetComponentInParent<Platform>();
+            if (plat != null && plat.IsDeadly) KillByThorn(plat);
+        }
 
-            if (CameraFollow.Instance != null)
-            {
-                leftBound = CameraFollow.Instance.LeftBoundX;
-                rightBound = CameraFollow.Instance.RightBoundX;
-            }
-            else if (UnityEngine.Camera.main != null)
-            {
-                float halfWidth = UnityEngine.Camera.main.orthographicSize * UnityEngine.Camera.main.aspect;
-                leftBound = UnityEngine.Camera.main.transform.position.x - halfWidth;
-                rightBound = UnityEngine.Camera.main.transform.position.x + halfWidth;
-            }
+        private void Wrap()
+        {
+            var cam = CameraFollow.Instance;
+            if (cam == null) return;
+            Vector2 p = rb.position;
+            float l = cam.LeftBoundX - wrapMargin, r = cam.RightBoundX + wrapMargin;
+            if (p.x < l) { p.x = r - 0.01f; rb.position = p; prevX = p.x; }
+            else if (p.x > r) { p.x = l + 0.01f; rb.position = p; prevX = p.x; }
+        }
 
-            Vector3 pos = transform.position;
-
-            if (pos.x < leftBound - wrapMargin)
-            {
-                pos.x = rightBound + wrapMargin * 0.5f;
-                transform.position = pos;
-            }
-            else if (pos.x > rightBound + wrapMargin)
-            {
-                pos.x = leftBound - wrapMargin * 0.5f;
-                transform.position = pos;
-            }
+        private void Bounce(float mult)
+        {
+            Vector2 v = rb.linearVelocity;
+            v.y = bounceVelocity * mult;
+            rb.linearVelocity = v;
+            visualScale = new Vector2(0.78f, 1.28f);
+            frameIndex = 0;
+            animTimer = 0f;
+            AudioManager.Instance?.PlayBounce(mult > 1.05f);
         }
 
         private void UpdateVisuals()
         {
-            if (spriteRenderer == null) return;
+            if (visual == null) return;
+            if (Mathf.Abs(inputX) > 0.05f) facing = Mathf.Sign(inputX);
+            if (spriteRenderer != null) spriteRenderer.flipX = facing < 0f;
 
-            // Flip sprite depending on horizontal movement direction
-            if (horizontalInput > 0.05f)
+            visual.localRotation = Quaternion.Slerp(visual.localRotation,
+                Quaternion.Euler(0f, 0f, -inputX * maxTilt), tiltLerp * Time.deltaTime);
+            visualScale = Vector2.Lerp(visualScale, Vector2.one, scaleLerp * Time.deltaTime);
+            visual.localScale = visualScale;
+        }
+
+        private void UpdateAnimation()
+        {
+            if (spriteRenderer == null || dead) return;
+            bool airborne = rb.bodyType == RigidbodyType2D.Dynamic;
+            bool rising = airborne && rb.linearVelocity.y > 0.5f;
+
+            Sprite[] set = (airborne && jumpFrames != null && jumpFrames.Length > 0)
+                ? jumpFrames : idleFrames;
+            if (set == null || set.Length == 0) return;
+
+            if (airborne && rising)
             {
-                spriteRenderer.flipX = false;
-                transform.rotation = Quaternion.Euler(0f, 0f, -tiltAngle);
+                animTimer += Time.deltaTime;
+                float step = 1f / Mathf.Max(1f, jumpFps);
+                while (animTimer >= step)
+                {
+                    animTimer -= step;
+                    frameIndex = Mathf.Min(frameIndex + 1, set.Length - 1);
+                }
             }
-            else if (horizontalInput < -0.05f)
+            else if (airborne)
             {
-                spriteRenderer.flipX = true;
-                transform.rotation = Quaternion.Euler(0f, 0f, tiltAngle);
+                frameIndex = set.Length - 1;
             }
             else
             {
-                transform.rotation = Quaternion.Lerp(transform.rotation, Quaternion.identity, Time.deltaTime * 10f);
-            }
-        }
-
-        /// <summary>
-        /// Applies an upward jump impulse to the player.
-        /// </summary>
-        public void Bounce(float bounceMultiplier = 1f)
-        {
-            isGrounded = false;
-            lastGroundedTime = -100f;
-            currentPlatform = null;
-
-            float calculatedForce = defaultJumpForce * bounceMultiplier;
-            Velocity = new Vector2(Velocity.x, calculatedForce);
-            OnPlayerJumped?.Invoke(calculatedForce);
-        }
-
-        private void HandleGameOver()
-        {
-            isDead = true;
-            isGrounded = false;
-            lastGroundedTime = -100f;
-            currentPlatform = null;
-            col.enabled = false;
-            OnPlayerDied?.Invoke();
-        }
-
-        // ── Grounded detection via collision callbacks ───────────────────────
-        // Platforms have solid BoxCollider2D + PlatformEffector2D (one-way).
-        // Player physically lands on them — use OnCollisionEnter/Stay/Exit2D.
-
-        private void OnCollisionStay2D(Collision2D collision)
-        {
-            UpdateGroundedFromCollision(collision);
-        }
-
-        private void OnCollisionEnter2D(Collision2D collision)
-        {
-            UpdateGroundedFromCollision(collision);
-        }
-
-        private void UpdateGroundedFromCollision(Collision2D collision)
-        {
-            if (isDead) return;
-            Platform platform = collision.collider.GetComponent<Platform>();
-            if (platform == null) return;
-
-            // Only count as grounded when player is landing onto or standing on the platform
-            float platformTop = platform.transform.position.y;
-            if (platform.Collider != null)
-            {
-                platformTop = platform.Collider.bounds.max.y;
-            }
-
-            float playerBottom = transform.position.y - (col != null ? col.bounds.extents.y : 0.45f);
-
-            // Feet must be roughly at or above the platform surface and falling or resting
-            if (playerBottom >= platformTop - 0.3f && Velocity.y <= 0.5f)
-            {
-                lastGroundedTime = Time.time;
-                isGrounded = true;
-                currentPlatform = platform;
-            }
-        }
-
-        private void OnCollisionExit2D(Collision2D collision)
-        {
-            if (collision.collider.GetComponent<Platform>() != null)
-            {
-                if (currentPlatform != null && collision.collider.GetComponent<Platform>() == currentPlatform)
+                animTimer += Time.deltaTime;
+                float step = 1f / Mathf.Max(1f, idleFps);
+                while (animTimer >= step)
                 {
-                    currentPlatform = null;
-                    isGrounded = false;
+                    animTimer -= step;
+                    frameIndex = (frameIndex + 1) % set.Length;
                 }
             }
+            spriteRenderer.sprite = set[Mathf.Clamp(frameIndex, 0, set.Length - 1)];
         }
 
-        // Keep these stubs so old trigger-based code doesn't cause compile errors
-        // if Platform.cs still fires trigger events during transition.
-        private void OnTriggerStay2D(Collider2D other) { }
-        private void OnTriggerEnter2D(Collider2D other) { }
-        private void OnTriggerExit2D(Collider2D other) { }
+        private void HandleDeath()
+        {
+            if (dead) return;
+            dead = true;
+            inputX = 0f;
+            col.enabled = false;
+            rb.linearVelocity = new Vector2(0f, 6f);
+            rb.gravityScale = 2.2f;
+            AudioManager.Instance?.PlayDeath();
+            StartCoroutine(DeathFade());
+        }
+
+        private System.Collections.IEnumerator DeathFade()
+        {
+            float t = 0f;
+            Color baseCol = spriteRenderer != null ? spriteRenderer.color : Color.white;
+            while (t < 0.7f)
+            {
+                t += Time.deltaTime;
+                if (spriteRenderer != null)
+                {
+                    Color c = Color.Lerp(baseCol, new Color(1f, 0.45f, 0.35f), t / 0.7f);
+                    c.a = 1f - t / 0.7f;
+                    spriteRenderer.color = c;
+                }
+                if (visual != null)
+                    visual.localRotation *= Quaternion.Euler(0f, 0f, 240f * Time.deltaTime);
+                yield return null;
+            }
+            rb.bodyType = RigidbodyType2D.Kinematic;
+            rb.linearVelocity = Vector2.zero;
+        }
     }
 }

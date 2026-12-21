@@ -1,305 +1,333 @@
 using System.Collections;
+using System.Collections.Generic;
 using UnityEngine;
 using JumpUp.Player;
-using JumpUp.CameraSystem;
 
 namespace JumpUp.Platforms
 {
-    public enum PlatformType
-    {
-        Standard,
-        Moving,
-        Fragile,
-        Spring
-    }
+    public enum PlatformType { Normal, Mushroom, Thorn, Moving, Vanishing }
 
-    /// <summary>
-    /// Represents an interactable platform in the endless jumper.
-    /// Handles player landing detection, movement oscillation, fragile breaking, and spring boosts.
-    /// Auto-bounce is DISABLED — the player only jumps when SPACE is pressed.
-    /// Compatible with Unity 6.3.
-    /// </summary>
-    [RequireComponent(typeof(Collider2D))]
+    [DefaultExecutionOrder(-30)]
     public class Platform : MonoBehaviour
     {
-        [Header("Platform Attributes")]
-        [SerializeField] private PlatformType platformType = PlatformType.Standard;
-        [SerializeField] private float bounceMultiplier = 1.0f;
+        public static readonly List<Platform> Active = new List<Platform>();
 
-        [Header("Moving Platform Settings")]
-        [SerializeField] private float moveSpeed = 2.5f;
-        [SerializeField] private float movePadding = 0.5f;
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        private static void ResetStatics() => Active.Clear();
 
-        [Header("Fragile Platform Settings")]
-        [SerializeField] private float breakDelay = 0.05f;
+        [Header("Identity")]
+        [SerializeField] private PlatformType platformType = PlatformType.Normal;
 
-        [Header("Visual Components")]
+        [Header("Visual")]
+        [SerializeField] private Transform visual;
         [SerializeField] private SpriteRenderer spriteRenderer;
+        [SerializeField] private Sprite[] dentFrames;
+        [SerializeField] private float dentFrameTime = 0.055f;
+        [SerializeField] private SpriteRenderer trail;
 
-        private Collider2D col;
-        private int moveDirection = 1;
-        private bool isBroken;
-        private bool hasLandingFired; // Guard: landing effects fire only once per landing event
-        private Vector3 initialScale;
-        private Vector3 lastFixedPosition;
+        [Header("Dent Depth")]
+        [SerializeField] private float dentDepthNormal = 0.74f;
+        [SerializeField] private float dentDepthMushroom = 0.50f;
+        [SerializeField] private float dentWidthMushroom = 1.36f;
+
+        [Header("Mushroom")]
+        [SerializeField] private float springMultiplier = 1.3f;
+
+        [Header("Vanishing")]
+        [SerializeField] private float fadeOutTime = 0.22f;
+        [SerializeField] private float hiddenTime = 2.2f;
+        [SerializeField] private float fadeInTime = 0.30f;
+
+        [Header("Moving")]
+        [SerializeField] private Color movingTint = new Color(0.88f, 0.91f, 1f);
+        [SerializeField] private float trailAlpha = 0.24f;
+
+        private enum Phase { Solid, FadingOut, Hidden, FadingIn }
 
         public PlatformType Type => platformType;
-        public bool IsBroken => isBroken;
-        public Collider2D Collider => col;
+        public bool IsDeadly => platformType == PlatformType.Thorn;
+        public bool IsSolid => phase == Phase.Solid || phase == Phase.FadingOut;
+        public float BounceMultiplier => platformType == PlatformType.Mushroom ? springMultiplier : 1f;
 
-        /// <summary>
-        /// Frame-by-frame physical delta displacement computed during FixedUpdate.
-        /// Read by PlayerController to carry the player horizontally and vertically.
-        /// </summary>
-        public Vector2 FrameDelta { get; private set; }
+        // Semua getter membaca collider LANGSUNG. Aman di edit mode, tidak pernah basi.
+        private BoxCollider2D Col
+        {
+            get
+            {
+                if (col == null) col = GetComponent<BoxCollider2D>();
+                return col;
+            }
+        }
 
-        /// <summary>
-        /// Current velocity of the platform in units per second.
-        /// </summary>
-        public Vector2 PlatformVelocity { get; private set; }
+        private float Sx => transform.lossyScale.x;
+        private float Sy => transform.lossyScale.y;
+        private float OffX => Col != null ? Col.offset.x * Sx : 0f;
+        private float OffY => Col != null ? Col.offset.y * Sy : 0f;
+        private float ExtX => Col != null ? Col.size.x * 0.5f * Sx : 0.85f;
+        private float ExtY => Col != null ? Col.size.y * 0.5f * Sy : 0.17f;
 
-        /// <summary>
-        /// The jump force multiplier this platform provides.
-        /// Spring platforms return 1.9x; all others return 1.0x.
-        /// PlayerController reads this when SPACE is pressed while grounded here.
-        /// </summary>
-        public float BounceMultiplier => bounceMultiplier;
+        public float TopY => transform.position.y + OffY + ExtY;
+        public float BottomY => transform.position.y + OffY - ExtY;
+        public float LeftX => transform.position.x + OffX - ExtX;
+        public float RightX => transform.position.x + OffX + ExtX;
+
+        // Rentang X yang disapu platform sejak step sebelumnya (untuk awan Moving).
+        public float SweptLeftX => Mathf.Min(prevX, transform.position.x) + OffX - ExtX;
+        public float SweptRightX => Mathf.Max(prevX, transform.position.x) + OffX + ExtX;
+
+        private BoxCollider2D col;
+        private Vector3 baseScale = Vector3.one;
+        private Vector2 visualScale = Vector2.one;
+        private Color baseColor = Color.white;
+        private Phase phase = Phase.Solid;
+        private float baseX, prevX, amplitude, moveSpeed, phaseOffset, moveTimer, currentVelX;
+        private Coroutine dentRoutine, vanishRoutine;
 
         private void Awake()
         {
-            col = GetComponent<Collider2D>();
-            if (col != null)
+            if (Col == null)
             {
-                col.isTrigger = false;
-                col.usedByEffector = true;
+                col = gameObject.AddComponent<BoxCollider2D>();
+                col.size = new Vector2(1.70f, 0.34f);
+                col.offset = new Vector2(0f, platformType == PlatformType.Mushroom ? -0.10f : 0.06f);
+                Debug.LogWarning($"[Platform] '{name}' tidak punya BoxCollider2D. Ditambahkan otomatis. " +
+                                 "Jalankan Jump Up > Doctor agar prefab diperbaiki permanen.");
             }
 
-            PlatformEffector2D effector = GetComponent<PlatformEffector2D>();
-            if (effector == null)
+            PlatformEffector2D eff = GetComponent<PlatformEffector2D>();
+            if (eff != null) eff.enabled = false;
+
+            if (visual == null)
             {
-                effector = gameObject.AddComponent<PlatformEffector2D>();
+                Transform t = transform.Find("Visual");
+                visual = t != null ? t : (transform.childCount > 0 ? transform.GetChild(0) : null);
+            }
+            if (visual != null)
+            {
+                baseScale = visual.localScale;
+                if (spriteRenderer == null) spriteRenderer = visual.GetComponent<SpriteRenderer>();
+            }
+            if (spriteRenderer != null) baseColor = spriteRenderer.color;
+            if (trail != null) trail.gameObject.SetActive(false);
+            prevX = transform.position.x;
+        }
+
+        private void OnEnable() { if (!Active.Contains(this)) Active.Add(this); }
+        private void OnDisable() { Active.Remove(this); }
+
+        public void Configure(PlatformType type, Vector3 position, float amp, float speed)
+        {
+            platformType = type;
+            transform.position = position;
+            transform.localScale = Vector3.one;
+            prevX = position.x;
+
+            if (dentRoutine != null) { StopCoroutine(dentRoutine); dentRoutine = null; }
+            if (vanishRoutine != null) { StopCoroutine(vanishRoutine); vanishRoutine = null; }
+
+            phase = Phase.Solid;
+            visualScale = Vector2.one;
+
+            if (visual != null) { visual.localScale = baseScale; visual.localPosition = Vector3.zero; }
+            if (spriteRenderer != null)
+            {
+                spriteRenderer.color = type == PlatformType.Moving ? movingTint : baseColor;
+                if (dentFrames != null && dentFrames.Length > 0) spriteRenderer.sprite = dentFrames[0];
             }
 
-            effector.useOneWay = true;
-            effector.useOneWayGrouping = true;
-            effector.surfaceArc = 170f;
-            effector.rotationalOffset = 0f;
-            effector.useSideFriction = false;
-            effector.useSideBounce = false;
-
-            if (spriteRenderer == null)
+            if (Col != null)
             {
-                spriteRenderer = GetComponentInChildren<SpriteRenderer>();
+                col.isTrigger = true;
+                col.usedByEffector = false;
+                col.enabled = true;
             }
-            initialScale = transform.localScale;
-            lastFixedPosition = transform.position;
+
+            baseX = position.x;
+            amplitude = type == PlatformType.Moving ? amp : 0f;
+            moveSpeed = speed;
+            phaseOffset = Random.Range(0f, Mathf.PI * 2f);
+            moveTimer = 0f;
+            currentVelX = 0f;
+
+            if (trail != null)
+            {
+                trail.gameObject.SetActive(type == PlatformType.Moving);
+                Color tc = spriteRenderer != null ? spriteRenderer.color : Color.white;
+                tc.a = trailAlpha;
+                trail.color = tc;
+            }
+            gameObject.SetActive(true);
         }
 
         private void FixedUpdate()
         {
-            if (platformType == PlatformType.Moving && !isBroken)
-            {
-                HandleHorizontalMovement();
-            }
-
-            Vector3 currentPos = transform.position;
-            FrameDelta = (Vector2)(currentPos - lastFixedPosition);
-            PlatformVelocity = Time.fixedDeltaTime > 0f ? (FrameDelta / Time.fixedDeltaTime) : Vector2.zero;
-            lastFixedPosition = currentPos;
+            prevX = transform.position.x;
+            if (amplitude <= 0f) return;
+            moveTimer += Time.fixedDeltaTime;
+            float t = moveTimer * moveSpeed + phaseOffset;
+            currentVelX = Mathf.Cos(t) * amplitude * moveSpeed;
+            transform.position = new Vector3(baseX + Mathf.Sin(t) * amplitude,
+                                             transform.position.y, transform.position.z);
         }
 
-        private void HandleHorizontalMovement()
+        private void LateUpdate()
         {
-            float leftBound = -2.5f;
-            float rightBound = 2.5f;
-
-            if (CameraFollow.Instance != null)
+            if (visual != null)
             {
-                leftBound = CameraFollow.Instance.LeftBoundX + movePadding;
-                rightBound = CameraFollow.Instance.RightBoundX - movePadding;
+                visualScale = Vector2.Lerp(visualScale, Vector2.one, 16f * Time.deltaTime);
+                visual.localScale = new Vector3(baseScale.x * visualScale.x,
+                                                baseScale.y * visualScale.y, baseScale.z);
             }
-
-            transform.Translate(Vector3.right * (moveDirection * moveSpeed * Time.fixedDeltaTime));
-
-            if (transform.position.x >= rightBound)
+            if (trail != null && trail.gameObject.activeSelf && spriteRenderer != null)
             {
-                moveDirection = -1;
-            }
-            else if (transform.position.x <= leftBound)
-            {
-                moveDirection = 1;
+                trail.sprite = spriteRenderer.sprite;
+                float dir = currentVelX >= 0f ? -1f : 1f;
+                trail.transform.localPosition = new Vector3(dir * 0.34f, 0f, 0.01f);
+                trail.transform.localScale = new Vector3(baseScale.x * 1.14f, baseScale.y * 0.9f, 1f);
             }
         }
 
-        private void OnCollisionEnter2D(Collision2D collision)
+        public void OnBounced()
         {
-            PlayerController player = collision.collider.GetComponent<PlayerController>();
-            if (player == null) return;
+            bool deep = platformType == PlatformType.Mushroom;
+            visualScale = new Vector2(deep ? dentWidthMushroom : 1.16f,
+                                      deep ? dentDepthMushroom : dentDepthNormal);
+            if (dentRoutine != null) StopCoroutine(dentRoutine);
+            dentRoutine = StartCoroutine(DentRoutine(deep));
 
-            // Player approaching from above (falling/landing) → reset guard so squash/break can fire
-            // Player approaching from below (jumping through) → PlatformEffector2D should ignore it,
-            // but guard is NOT reset here to avoid spurious triggers when grazing the platform edge.
-            if (player.Velocity.y <= 0.1f)
+            if (platformType == PlatformType.Vanishing)
             {
-                hasLandingFired = false;
-            }
-
-            CheckPlayerLanding(collision.collider);
-        }
-
-        private void OnCollisionStay2D(Collision2D collision)
-        {
-            CheckPlayerLanding(collision.collider);
-        }
-
-        private void OnCollisionExit2D(Collision2D collision)
-        {
-            if (collision.collider.GetComponent<PlayerController>() != null)
-            {
-                hasLandingFired = false; // Player left — reset for next landing
+                if (vanishRoutine != null) StopCoroutine(vanishRoutine);
+                vanishRoutine = StartCoroutine(VanishRoutine());
             }
         }
 
-        private void CheckPlayerLanding(Collider2D targetCollider)
+        public void OnDeathTouch()
         {
-            if (isBroken) return;
-            if (hasLandingFired) return; // Already processed this landing event
+            visualScale = new Vector2(1.2f, 0.7f);
+            if (dentRoutine != null) StopCoroutine(dentRoutine);
+            dentRoutine = StartCoroutine(DentRoutine(false));
+        }
 
-            PlayerController player = targetCollider.GetComponent<PlayerController>();
-            if (player == null) return;
+        private IEnumerator DentRoutine(bool deep)
+        {
+            if (dentFrames == null || dentFrames.Length < 3) { dentRoutine = null; yield break; }
+            float step = deep ? dentFrameTime * 1.5f : dentFrameTime;
+            spriteRenderer.sprite = dentFrames[1];
+            yield return new WaitForSeconds(step);
+            spriteRenderer.sprite = dentFrames[2];
+            yield return new WaitForSeconds(step);
+            spriteRenderer.sprite = dentFrames[1];
+            yield return new WaitForSeconds(step);
+            spriteRenderer.sprite = dentFrames[0];
+            dentRoutine = null;
+        }
 
-            // Player must be falling downward to land on a platform
-            if (player.Velocity.y <= 0.1f)
+        private IEnumerator VanishRoutine()
+        {
+            phase = Phase.FadingOut;
+            yield return new WaitForSeconds(0.09f);
+            if (Col != null) col.enabled = false;
+
+            float t = 0f;
+            while (t < fadeOutTime)
             {
-                // Ensure player's feet are above the platform center
-                float platformTop = transform.position.y + (col != null ? col.bounds.extents.y : 0.1f);
-                if (player.transform.position.y >= platformTop - 0.25f)
-                {
-                    hasLandingFired = true;
-                    OnPlayerBounce(player);
-                }
+                t += Time.deltaTime;
+                SetAlpha(1f - t / fadeOutTime);
+                visualScale = new Vector2(1f + t / fadeOutTime * 0.3f, 1f - t / fadeOutTime * 0.4f);
+                yield return null;
             }
-        }
+            SetAlpha(0f);
+            phase = Phase.Hidden;
 
-        private void OnPlayerBounce(PlayerController player)
-        {
-            switch (platformType)
+            yield return new WaitForSeconds(hiddenTime);
+            while (PlayerOverlapping()) yield return new WaitForSeconds(0.15f);
+
+            phase = Phase.FadingIn;
+            if (Col != null) col.enabled = true;
+            t = 0f;
+            while (t < fadeInTime)
             {
-                case PlatformType.Standard:
-                    // No auto-jump. Visual squash only — player jumps via SPACE.
-                    StartCoroutine(BounceSquashEffect());
-                    break;
-
-                case PlatformType.Moving:
-                    // No auto-jump. Visual squash only — player jumps via SPACE.
-                    StartCoroutine(BounceSquashEffect());
-                    break;
-
-                case PlatformType.Spring:
-                    // No auto-jump. Spring multiplier is read by PlayerController on SPACE press.
-                    // Visual squash gives landing feedback.
-                    StartCoroutine(BounceSquashEffect());
-                    break;
-
-                case PlatformType.Fragile:
-                    // Fragile platforms still break on landing (no jump applied).
-                    StartCoroutine(BreakSequence());
-                    break;
+                t += Time.deltaTime;
+                SetAlpha(t / fadeInTime);
+                visualScale = new Vector2(1.3f - t / fadeInTime * 0.3f, 0.6f + t / fadeInTime * 0.4f);
+                yield return null;
             }
+            SetAlpha(1f);
+            phase = Phase.Solid;
+            vanishRoutine = null;
         }
 
-        private IEnumerator BounceSquashEffect()
+        private bool PlayerOverlapping()
         {
-            Vector3 squashed = new Vector3(initialScale.x * 1.15f, initialScale.y * 0.7f, initialScale.z);
-            transform.localScale = squashed;
-            yield return new WaitForSeconds(0.08f);
-            transform.localScale = initialScale;
+            var p = PlayerController.Instance;
+            if (p == null) return false;
+            float feet = p.FeetY;
+            float cx = (LeftX + RightX) * 0.5f;
+            bool h = Mathf.Abs(p.transform.position.x - cx) < ExtX + 0.30f;
+            bool v = feet < TopY + 0.05f && feet + 0.9f > BottomY;
+            return h && v;
         }
 
-        private IEnumerator BreakSequence()
+        private void SetAlpha(float a)
         {
-            isBroken = true;
-            yield return new WaitForSeconds(breakDelay);
+            if (spriteRenderer == null) return;
+            Color c = platformType == PlatformType.Moving ? movingTint : baseColor;
+            c.a = a;
+            spriteRenderer.color = c;
+        }
 
-            if (col != null) col.enabled = false;
-
-            // Fade or crumble visual
-            if (spriteRenderer != null)
+        // ── Diagnostik: aman dipanggil di edit mode maupun Prefab Mode ──
+        [ContextMenu("Log Landing Rect")]
+        public void LogRect()
+        {
+            BoxCollider2D c = Col;
+            if (c == null)
             {
-                Color c = spriteRenderer.color;
-                c.a = 0.2f;
-                spriteRenderer.color = c;
+                Debug.LogError($"[Platform] '{name}' TIDAK punya BoxCollider2D di root. " +
+                               "Ini penyebab platform tertembus. Jalankan Jump Up > Doctor.");
+                return;
             }
-
-            // Deactivate completely after brief crumble
-            yield return new WaitForSeconds(0.2f);
-            gameObject.SetActive(false);
+            Debug.Log($"[Platform] {name} type={platformType} root={transform.position} " +
+                      $"size={c.size} offset={c.offset} scale={transform.lossyScale} " +
+                      $"isTrigger={c.isTrigger} | TopY={TopY:F3} BottomY={BottomY:F3} " +
+                      $"LeftX={LeftX:F3} RightX={RightX:F3} width={(RightX - LeftX):F3}");
         }
 
-        /// <summary>
-        /// Configures platform properties when retrieved from the object pool.
-        /// </summary>
-        public void Configure(PlatformType type, Vector3 position)
+        [ContextMenu("Fix Components Now")]
+        public void FixComponentsNow()
         {
-            platformType = type;
-            transform.position = position;
-            lastFixedPosition = position;
-            FrameDelta = Vector2.zero;
-            PlatformVelocity = Vector2.zero;
-            transform.localScale = initialScale;
-            isBroken = false;
-            hasLandingFired = false;
-            gameObject.SetActive(true);
-
-            if (col != null) col.enabled = true;
-
-            // Set default multiplier and visual hints based on type
-            switch (platformType)
+            if (Col == null)
             {
-                case PlatformType.Standard:
-                    bounceMultiplier = 1.0f;
-                    SetVisualColor(new Color(0.35f, 0.85f, 0.35f)); // Vibrant Green
-                    break;
-
-                case PlatformType.Moving:
-                    bounceMultiplier = 1.0f;
-                    moveDirection = Random.value > 0.5f ? 1 : -1;
-                    moveSpeed = Random.Range(2.0f, 3.5f);
-                    SetVisualColor(new Color(0.3f, 0.65f, 1.0f)); // Blue
-                    break;
-
-                case PlatformType.Fragile:
-                    bounceMultiplier = 1.0f;
-                    SetVisualColor(new Color(0.9f, 0.4f, 0.3f)); // Red/Brown Fragile
-                    break;
-
-                case PlatformType.Spring:
-                    bounceMultiplier = 1.9f;
-                    SetVisualColor(new Color(1.0f, 0.85f, 0.2f)); // Gold / Spring
-                    break;
+                col = gameObject.AddComponent<BoxCollider2D>();
+                col.size = new Vector2(1.70f, 0.34f);
+                col.offset = new Vector2(0f, platformType == PlatformType.Mushroom ? -0.10f : 0.06f);
             }
-        }
-
-        private void SetVisualColor(Color color)
-        {
-            if (spriteRenderer != null)
+            col.isTrigger = true;
+            col.usedByEffector = false;
+            PlatformEffector2D eff = GetComponent<PlatformEffector2D>();
+            if (eff != null)
             {
-                spriteRenderer.color = color;
+                if (Application.isPlaying) Destroy(eff);
+                else DestroyImmediate(eff);
             }
+            Debug.Log($"[Platform] '{name}' diperbaiki. Collider ada, effector dihapus.");
         }
 
-        /// <summary>
-        /// Resets the platform state for object pooling reuse.
-        /// </summary>
-        public void ResetPlatform()
+        private void OnDrawGizmos()
         {
-            isBroken = false;
-            hasLandingFired = false;
-            FrameDelta = Vector2.zero;
-            PlatformVelocity = Vector2.zero;
-            transform.localScale = initialScale;
-            if (col != null) col.enabled = true;
-            gameObject.SetActive(false);
+            BoxCollider2D c = Col;
+            if (c == null) return;
+            Vector3 s = transform.lossyScale;
+            Vector3 center = transform.position + new Vector3(c.offset.x * s.x, c.offset.y * s.y, 0f);
+            Vector3 size = new Vector3(c.size.x * s.x, c.size.y * s.y, 0f);
+            Gizmos.color = platformType == PlatformType.Thorn
+                ? new Color(1f, 0.3f, 0.3f, 0.9f) : new Color(0.3f, 1f, 0.5f, 0.9f);
+            Gizmos.DrawWireCube(center, size);
+            Gizmos.color = Color.yellow;
+            float y = center.y + size.y * 0.5f;
+            Gizmos.DrawLine(new Vector3(center.x - size.x * 0.5f, y, 0f),
+                            new Vector3(center.x + size.x * 0.5f, y, 0f));
         }
     }
 }

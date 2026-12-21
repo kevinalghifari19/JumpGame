@@ -1,19 +1,15 @@
-using System;
+using System.Collections;
 using UnityEngine;
 using UnityEngine.UI;
-using UnityEngine.SceneManagement;
 using UnityEngine.InputSystem;
 using UnityEngine.InputSystem.UI;
 using TMPro;
 using JumpUp.Core;
+using JumpUp.Audio;
 
 namespace JumpUp.UI
 {
-    /// <summary>
-    /// Manages Heads-Up Display (HUD), Start/Ready screen, and Game Over popup.
-    /// Supports TextMeshPro (TMP_Text) and standard UI Text.
-    /// Compatible with Unity 6.3.
-    /// </summary>
+    [DefaultExecutionOrder(10)]
     public class UIManager : MonoBehaviour
     {
         public static UIManager Instance { get; private set; }
@@ -22,238 +18,157 @@ namespace JumpUp.UI
         [SerializeField] private GameObject readyPanel;
         [SerializeField] private GameObject inGamePanel;
         [SerializeField] private GameObject gameOverPanel;
+        [SerializeField] private GameObject pausePanel;
 
-        [Header("In-Game Score Display")]
+        [Header("Skor Berjalan")]
         [SerializeField] private TMP_Text scoreTextTMP;
         [SerializeField] private Text scoreTextLegacy;
 
-        [Header("High Score Display")]
-        [SerializeField] private TMP_Text highScoreTextTMP;
-        [SerializeField] private Text highScoreTextLegacy;
-
-        [Header("Game Over Screen Elements")]
+        [Header("Skor Akhir")]
         [SerializeField] private TMP_Text finalScoreTextTMP;
         [SerializeField] private Text finalScoreTextLegacy;
-        [SerializeField] private TMP_Text finalHighScoreTextTMP;
-        [SerializeField] private Text finalHighScoreTextLegacy;
-        [SerializeField] private GameObject newBestBadge;
         [SerializeField] private Button restartButton;
+
+        [Header("Tombol Opsional")]
+        [SerializeField] private Button pauseButton;
+        [SerializeField] private Button resumeButton;
+        [SerializeField] private Button pauseRestartButton;
+        [SerializeField] private Button quitButton;
+        [SerializeField] private Button muteButton;
+        [SerializeField] private TMP_Text muteLabelTMP;
+        [SerializeField] private Text muteLabelLegacy;
+
+        [Header("Format")]
+        [SerializeField] private string unitLabel = "m";
+        [SerializeField] private string finalPrefix = "SCORE: ";
+        [SerializeField] private TMP_Text promptTMP;
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        private static void ResetStatics() => Instance = null;
 
         private void Awake()
         {
-            if (Instance != null && Instance != this)
-            {
-                Destroy(gameObject);
-                return;
-            }
-
+            if (Instance != null && Instance != this) { Destroy(gameObject); return; }
             Instance = this;
 
-            // Ensure InputSystemUIInputModule is configured with default actions for mouse, touch, and keys
-            var inputModule = FindFirstObjectByType<InputSystemUIInputModule>();
-            if (inputModule != null)
-            {
-                inputModule.AssignDefaultActions();
-            }
+            var module = FindFirstObjectByType<InputSystemUIInputModule>();
+            if (module != null) module.AssignDefaultActions();
 
-            // Bind Restart Button
-            if (restartButton != null)
+            Bind(restartButton, () => GameManager.Instance?.RestartGame());
+            Bind(pauseButton, () => GameManager.Instance?.TogglePause());
+            Bind(resumeButton, () => GameManager.Instance?.TogglePause());
+            Bind(pauseRestartButton, () => GameManager.Instance?.RestartGame());
+            Bind(quitButton, () => GameManager.Instance?.QuitGame());
+            Bind(muteButton, () =>
             {
-                restartButton.onClick.RemoveAllListeners();
-                restartButton.onClick.AddListener(OnRestartButtonClicked);
-            }
+                AudioManager.Instance?.ToggleMute();
+                RefreshMuteLabel();
+            });
         }
 
-        private void OnDestroy()
+        private void Bind(Button b, System.Action action)
         {
-            if (Instance == this)
+            if (b == null) return;
+            b.onClick.RemoveAllListeners();
+            b.onClick.AddListener(() =>
             {
-                Instance = null;
-            }
+                AudioManager.Instance?.PlayClick();
+                action();
+            });
         }
+
+        private void OnDestroy() { if (Instance == this) Instance = null; }
 
         private void OnEnable()
         {
             GameManager.OnStateChanged += HandleStateChanged;
-            ScoreManager.OnScoreUpdated += UpdateScoreDisplay;
-            ScoreManager.OnHighScoreUpdated += UpdateHighScoreDisplay;
-            ScoreManager.OnNewHighScoreAchieved += HandleNewHighScore;
+            ScoreManager.OnScoreUpdated += HandleScoreUpdated;
         }
 
         private void OnDisable()
         {
             GameManager.OnStateChanged -= HandleStateChanged;
-            ScoreManager.OnScoreUpdated -= UpdateScoreDisplay;
-            ScoreManager.OnHighScoreUpdated -= UpdateHighScoreDisplay;
-            ScoreManager.OnNewHighScoreAchieved -= HandleNewHighScore;
-
-            if (restartButton != null)
-            {
-                restartButton.onClick.RemoveListener(OnRestartButtonClicked);
-            }
+            ScoreManager.OnScoreUpdated -= HandleScoreUpdated;
         }
 
         private void Start()
         {
-            if (newBestBadge != null)
-            {
-                newBestBadge.SetActive(false);
-            }
-
-            if (ScoreManager.Instance != null)
-            {
-                UpdateScoreDisplay(ScoreManager.Instance.CurrentScore);
-                UpdateHighScoreDisplay(ScoreManager.Instance.HighScore);
-            }
-
-            SetPanelVisibility(ready: true, inGame: false, gameOver: false);
+            HandleScoreUpdated(ScoreManager.Instance != null ? ScoreManager.Instance.Score : 0);
+            RefreshMuteLabel();
+            HandleStateChanged(GameManager.Instance != null
+                ? GameManager.Instance.State : GameState.Ready);
+            if (promptTMP != null) StartCoroutine(PromptPulse());
         }
 
         private void Update()
         {
-            // Allow restarting via Space or Enter when Game Over panel is active
-            if (gameOverPanel != null && gameOverPanel.activeSelf)
+            var gm = GameManager.Instance;
+            var kb = Keyboard.current;
+            if (gm == null || kb == null) return;
+
+            if (gm.IsGameOver &&
+                (kb.rKey.wasPressedThisFrame ||
+                 kb.spaceKey.wasPressedThisFrame ||
+                 kb.enterKey.wasPressedThisFrame ||
+                 kb.numpadEnterKey.wasPressedThisFrame))
             {
-                if (Keyboard.current != null)
-                {
-                    if (Keyboard.current.spaceKey.wasPressedThisFrame ||
-                        Keyboard.current.enterKey.wasPressedThisFrame ||
-                        Keyboard.current.numpadEnterKey.wasPressedThisFrame)
-                    {
-                        OnRestartButtonClicked();
-                    }
-                }
+                gm.RestartGame();
             }
         }
 
-        private void HandleStateChanged(GameState newState)
+        private void HandleStateChanged(GameState state)
         {
-            switch (newState)
-            {
-                case GameState.Ready:
-                    SetPanelVisibility(ready: true, inGame: false, gameOver: false);
-                    break;
+            if (readyPanel != null) readyPanel.SetActive(state == GameState.Ready);
+            if (inGamePanel != null)
+                inGamePanel.SetActive(state == GameState.Playing ||
+                                      state == GameState.Paused ||
+                                      state == GameState.GameOver);
+            if (pausePanel != null) pausePanel.SetActive(state == GameState.Paused);
+            if (gameOverPanel != null) gameOverPanel.SetActive(state == GameState.GameOver);
 
-                case GameState.Playing:
-                    SetPanelVisibility(ready: false, inGame: true, gameOver: false);
-                    break;
-
-                case GameState.GameOver:
-                    ShowGameOver();
-                    break;
-            }
+            if (state == GameState.GameOver) ShowGameOver();
         }
 
-        private void SetPanelVisibility(bool ready, bool inGame, bool gameOver)
+        private void HandleScoreUpdated(int score)
         {
-            if (readyPanel != null) readyPanel.SetActive(ready);
-            if (inGamePanel != null) inGamePanel.SetActive(inGame);
-            if (gameOverPanel != null) gameOverPanel.SetActive(gameOver);
-        }
-
-        public void UpdateScoreDisplay(int score)
-        {
-            string scoreStr = score.ToString();
-
-            if (scoreTextTMP != null) scoreTextTMP.text = scoreStr;
-            if (scoreTextLegacy != null) scoreTextLegacy.text = scoreStr;
-        }
-
-        public void UpdateHighScoreDisplay(int highScore)
-        {
-            string highStr = $"BEST: {highScore}";
-
-            if (highScoreTextTMP != null) highScoreTextTMP.text = highStr;
-            if (highScoreTextLegacy != null) highScoreTextLegacy.text = highStr;
-        }
-
-        private void HandleNewHighScore()
-        {
-            if (newBestBadge != null)
-            {
-                newBestBadge.SetActive(true);
-            }
+            string s = score.ToString("N0");
+            if (scoreTextTMP != null) scoreTextTMP.text = s;
+            if (scoreTextLegacy != null) scoreTextLegacy.text = s;
         }
 
         private void ShowGameOver()
         {
-            SetPanelVisibility(ready: false, inGame: false, gameOver: true);
-
-            int finalScore = ScoreManager.Instance != null ? ScoreManager.Instance.CurrentScore : 0;
-            int finalHigh = ScoreManager.Instance != null ? ScoreManager.Instance.HighScore : 0;
-
-            string scoreStr = $"SCORE: {finalScore}";
-            string highStr = $"BEST: {finalHigh}";
-
-            if (finalScoreTextTMP != null) finalScoreTextTMP.text = scoreStr;
-            if (finalScoreTextLegacy != null) finalScoreTextLegacy.text = scoreStr;
-
-            if (finalHighScoreTextTMP != null) finalHighScoreTextTMP.text = highStr;
-            if (finalHighScoreTextLegacy != null) finalHighScoreTextLegacy.text = highStr;
+            int score = ScoreManager.Instance != null ? ScoreManager.Instance.Score : 0;
+            string text = finalPrefix + score.ToString("N0") + " " + unitLabel;
+            if (finalScoreTextTMP != null) finalScoreTextTMP.text = text;
+            if (finalScoreTextLegacy != null) finalScoreTextLegacy.text = text;
         }
 
-        /// <summary>
-        /// Invoked when the PLAY AGAIN button is clicked or restart key is pressed.
-        /// </summary>
+        private IEnumerator PromptPulse()
+        {
+            while (true)
+            {
+                if (promptTMP != null && readyPanel != null && readyPanel.activeSelf)
+                {
+                    float a = 0.55f + 0.45f * Mathf.Sin(Time.unscaledTime * 3.2f);
+                    Color c = promptTMP.color; c.a = a; promptTMP.color = c;
+                }
+                yield return null;
+            }
+        }
+
+        private void RefreshMuteLabel()
+        {
+            bool muted = AudioManager.Instance != null && AudioManager.Instance.IsMuted;
+            string label = muted ? "SOUND OFF" : "SOUND ON";
+            if (muteLabelTMP != null) muteLabelTMP.text = label;
+            if (muteLabelLegacy != null) muteLabelLegacy.text = label;
+        }
+
         public void OnRestartButtonClicked()
         {
-            Debug.Log("[UIManager] PLAY AGAIN button activated! Initiating restart...");
             Time.timeScale = 1f;
-
-            if (GameManager.Instance != null)
-            {
-                GameManager.Instance.RestartGame();
-            }
-            else
-            {
-                Scene activeScene = SceneManager.GetActiveScene();
-                if (activeScene.buildIndex >= 0)
-                {
-                    SceneManager.LoadScene(activeScene.buildIndex);
-                }
-                else if (!string.IsNullOrEmpty(activeScene.name))
-                {
-                    SceneManager.LoadScene(activeScene.name);
-                }
-                else
-                {
-                    SceneManager.LoadScene("GameScene");
-                }
-            }
-        }
-
-        public void SetupReferences(
-            GameObject ready, GameObject inGame, GameObject gameOver,
-            TMP_Text scoreText, TMP_Text highScoreText,
-            TMP_Text finalScore, TMP_Text finalHighScore,
-            GameObject bestBadge, Button restartBtn)
-        {
-            readyPanel = ready;
-            inGamePanel = inGame;
-            gameOverPanel = gameOver;
-            scoreTextTMP = scoreText;
-            highScoreTextTMP = highScoreText;
-            finalScoreTextTMP = finalScore;
-            finalHighScoreTextTMP = finalHighScore;
-            newBestBadge = bestBadge;
-            restartButton = restartBtn;
-        }
-
-        public void SetupLegacyReferences(
-            GameObject ready, GameObject inGame, GameObject gameOver,
-            Text scoreText, Text highScoreText,
-            Text finalScore, Text finalHighScore,
-            GameObject bestBadge, Button restartBtn)
-        {
-            readyPanel = ready;
-            inGamePanel = inGame;
-            gameOverPanel = gameOver;
-            scoreTextLegacy = scoreText;
-            highScoreTextLegacy = highScoreText;
-            finalScoreTextLegacy = finalScore;
-            finalHighScoreTextLegacy = finalHighScore;
-            newBestBadge = bestBadge;
-            restartButton = restartBtn;
+            if (GameManager.Instance != null) GameManager.Instance.RestartGame();
         }
     }
 }

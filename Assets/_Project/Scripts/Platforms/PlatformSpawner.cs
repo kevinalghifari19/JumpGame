@@ -1,615 +1,413 @@
 using System.Collections.Generic;
 using UnityEngine;
-using JumpUp.CameraSystem;
 using JumpUp.Core;
+using JumpUp.CameraSystem;
+using JumpUp.Player;
 
 namespace JumpUp.Platforms
 {
-    /// <summary>
-    /// Procedurally generates platforms and hazards ahead of the camera and recycles them using object pooling.
-    /// Implements Doodle-Jump-style spaced layouts: wide vertical gaps, alternating left-center-right distribution,
-    /// and mathematically guaranteed simultaneous reachability.
-    /// Compatible with Unity 6.3.
-    /// </summary>
     public class PlatformSpawner : MonoBehaviour
     {
         public static PlatformSpawner Instance { get; private set; }
 
-        [Header("Platform Prefabs")]
-        [Tooltip("Prefab for standard solid platforms.")]
-        [SerializeField] private GameObject standardPlatformPrefab;
-
-        [Tooltip("Prefab for horizontally moving platforms.")]
-        [SerializeField] private GameObject movingPlatformPrefab;
-
-        [Tooltip("Prefab for fragile breakable platforms.")]
-        [SerializeField] private GameObject fragilePlatformPrefab;
-
-        [Tooltip("Prefab for spring booster platforms.")]
-        [SerializeField] private GameObject springPlatformPrefab;
-
-        [Tooltip("Fallback platform prefab if specific type prefab is null.")]
-        [SerializeField] private GameObject defaultPlatformPrefab;
-
-        [Header("Trap Prefabs")]
-        [Tooltip("Prefab for hazard spike obstacles.")]
-        [SerializeField] private GameObject spikeTrapPrefab;
-
-        [Header("Spawning Settings")]
-        [Tooltip("Buffer distance above the camera top edge where platforms are spawned.")]
-        [SerializeField] private float spawnAheadDistance = 6.0f;
-
-        [Tooltip("Buffer distance below camera bottom edge where platforms are despawned.")]
-        [SerializeField] private float despawnDistance = 2.5f;
-
-        [Tooltip("Horizontal padding from camera screen borders.")]
-        [SerializeField] private float horizontalPadding = 0.8f;
-
-        [Header("Spaced Vertical Gap Settings (Doodle Jump Style)")]
-        [Tooltip("Vertical gap range in starting area (< 35m). Spaced between 2.0 and 2.3.")]
-        [SerializeField] private Vector2 earlyGapRange = new Vector2(2.0f, 2.3f);
-
-        [Tooltip("Vertical gap range in mid area (35m - 100m). Moderately spaced between 2.2 and 2.6.")]
-        [SerializeField] private Vector2 midGapRange = new Vector2(2.2f, 2.6f);
-
-        [Tooltip("Vertical gap range in high area (> 100m). Challenging between 2.4 and 2.8 (max jump is ~3.18m).")]
-        [SerializeField] private Vector2 highGapRange = new Vector2(2.4f, 2.8f);
-
-        [Header("Player Physics Calibration Constants")]
-        [Tooltip("Player jump initial velocity (PlayerController defaultJumpForce = 12.5).")]
-        [SerializeField] private float playerJumpForce = 12.5f;
-
-        [Tooltip("Player effective gravity (gravityScale 2.5 * 9.81 = 24.525).")]
-        [SerializeField] private float playerEffectiveGravity = 24.525f;
-
-        [Tooltip("Player max horizontal speed.")]
-        [SerializeField] private float playerMoveSpeed = 8.5f;
-
-        [Tooltip("Player horizontal acceleration.")]
-        [SerializeField] private float playerAcceleration = 25f;
-
-        [Header("Trap Settings")]
-        [Tooltip("Minimum platforms spawned between two consecutive traps to avoid impassable walls.")]
-        [SerializeField] private int minPlatformGapBetweenTraps = 4;
-
-        [Header("Pool Configuration")]
-        [SerializeField] private int initialPoolSize = 25;
-        [SerializeField] private int initialTrapPoolSize = 10;
-
-        private readonly List<Platform> activePlatforms = new List<Platform>();
-        private readonly Dictionary<PlatformType, Queue<Platform>> typePools = new Dictionary<PlatformType, Queue<Platform>>();
-
-        private readonly List<HazardTrap> activeTraps = new List<HazardTrap>();
-        private readonly Queue<HazardTrap> trapPool = new Queue<HazardTrap>();
-
-        private float highestSpawnedY;
-        private float lastSpawnedX;
-        private int platformsSinceLastTrap = 10;
-        private Transform poolParent;
-
-        public void SetPrefabs(GameObject standard, GameObject moving, GameObject fragile, GameObject spring, GameObject fallback = null, GameObject spikeTrap = null)
+        [System.Serializable]
+        public class ZoneMix
         {
-            standardPlatformPrefab = standard;
-            movingPlatformPrefab = moving;
-            fragilePlatformPrefab = fragile;
-            springPlatformPrefab = spring;
-            defaultPlatformPrefab = fallback != null ? fallback : standard;
-            if (spikeTrap != null) spikeTrapPrefab = spikeTrap;
+            [Min(0f)] public float normal = 40f;
+            [Min(0f)] public float moving = 25f;
+            [Min(0f)] public float mushroom = 15f;
+            [Min(0f)] public float vanishing = 15f;
+            [Min(0f)] public float thorn = 5f;
         }
+
+        [Header("Prefabs")]
+        [SerializeField] private Platform normalPrefab;
+        [SerializeField] private Platform movingPrefab;
+        [SerializeField] private Platform mushroomPrefab;
+        [SerializeField] private Platform vanishingPrefab;
+        [SerializeField] private Platform thornPrefab;
+
+        [Header("Zone")]        //tinggi dunia: skor = tinggi x 10
+        [SerializeField] private float midHeight = 8f;
+        [SerializeField] private float highHeight = 35f;
+        [Tooltip("Awan duri baru boleh muncul di atas tinggi ini.")]
+        [SerializeField] private float thornMinHeight = 12f;
+
+        [Header("Bobot ANCHOR")]        // (jalur wajib) — Vanishing & Thorn selalu dipaksa 0
+        [SerializeField] private ZoneMix earlyAnchor =
+            new ZoneMix { normal = 70, moving = 18, mushroom = 12, vanishing = 0, thorn = 0 };
+        [SerializeField] private ZoneMix midAnchor =
+            new ZoneMix { normal = 45, moving = 38, mushroom = 17, vanishing = 0, thorn = 0 };
+        [SerializeField] private ZoneMix highAnchor =
+            new ZoneMix { normal = 32, moving = 48, mushroom = 20, vanishing = 0, thorn = 0 };
+
+        [Header("Bobot EXTRA")]         //  (rute samping) — risiko diizinkan
+        [SerializeField] private ZoneMix earlyExtra =
+            new ZoneMix { normal = 55, moving = 25, mushroom = 20, vanishing = 0, thorn = 0 };
+        [SerializeField] private ZoneMix midExtra =
+            new ZoneMix { normal = 25, moving = 22, mushroom = 12, vanishing = 26, thorn = 15 };
+        [SerializeField] private ZoneMix highExtra =
+            new ZoneMix { normal = 16, moving = 22, mushroom = 12, vanishing = 28, thorn = 22 };
+
+        [Header("Jumlah EXTRA")]        //  per baris (x=Early, y=Mid, z=High)
+        [SerializeField] private Vector3 extraOneChance = new Vector3(0.60f, 0.50f, 0.45f);
+        [SerializeField] private Vector3 extraTwoChance = new Vector3(0.15f, 0.40f, 0.50f);
+
+        [Header("Layout")]
+        [SerializeField] private float spawnAhead = 7f;
+        [SerializeField] private float despawnBelow = 3f;
+        [SerializeField] private float horizontalPadding = 1.5f;
+        [SerializeField] private float laneSpread = 0.66f;
+        [SerializeField] private float laneJitter = 1.3f;
+        [SerializeField] private float platformWidth = 2.0f;
+
+        [Header("Vertical Gaps")]
+        [SerializeField] private Vector2 gapEarly = new Vector2(1.9f, 2.3f);
+        [SerializeField] private Vector2 gapMid = new Vector2(2.3f, 2.8f);
+        [SerializeField] private Vector2 gapHigh = new Vector2(2.7f, 3.2f);
+
+        [Header("Moving")]
+        [SerializeField] private Vector2 moveAmplitudeRange = new Vector2(0.8f, 1.6f);
+        [SerializeField] private Vector2 moveSpeedRange = new Vector2(1.0f, 1.8f);
+
+        [Header("Pool")]
+        [SerializeField] private int prewarmPerType = 10;
+
+        private static readonly PlatformType[] Order =
+        {
+            PlatformType.Normal, PlatformType.Moving, PlatformType.Mushroom,
+            PlatformType.Vanishing, PlatformType.Thorn
+        };
+
+        private readonly HashSet<PlatformType> valid = new HashSet<PlatformType>();
+        private readonly float[] weights = new float[5];
+        private readonly List<Platform> active = new List<Platform>();
+        private readonly Dictionary<PlatformType, Queue<Platform>> pools =
+            new Dictionary<PlatformType, Queue<Platform>>();
+        private readonly List<Vector2> rowSlots = new List<Vector2>();
+
+        private Transform poolRoot;
+        private float highestRowY, anchorX, startY;
+        private int rowCount;
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        private static void ResetStatics() => Instance = null;
 
         private void Awake()
         {
-            if (Instance != null && Instance != this)
+            if (Instance != null && Instance != this) { Destroy(gameObject); return; }
+            Instance = this;
+
+            poolRoot = new GameObject("[Pool]").transform;
+            poolRoot.SetParent(transform, false);
+
+            foreach (PlatformType t in System.Enum.GetValues(typeof(PlatformType)))
+                pools[t] = new Queue<Platform>();
+
+            BuildValidSlots(true);
+        }
+
+        private void OnDestroy() { if (Instance == this) Instance = null; }
+
+        // Klik kanan header komponen Platform Spawner -> Validate Prefab Assignments
+        [ContextMenu("Validate Prefab Assignments")]
+        public void ValidatePrefabs() => BuildValidSlots(true);
+
+        private void BuildValidSlots(bool log)
+        {
+            valid.Clear();
+            CheckSlot(normalPrefab, PlatformType.Normal, "Normal Prefab", log);
+            CheckSlot(movingPrefab, PlatformType.Moving, "Moving Prefab", log);
+            CheckSlot(mushroomPrefab, PlatformType.Mushroom, "Mushroom Prefab", log);
+            CheckSlot(vanishingPrefab, PlatformType.Vanishing, "Vanishing Prefab", log);
+            CheckSlot(thornPrefab, PlatformType.Thorn, "Thorn Prefab", log);
+
+            if (valid.Count == 0 && log)
+                Debug.LogError("[PlatformSpawner] Tidak ada prefab awan valid. " +
+                               "Tidak akan ada platform yang muncul. Isi 5 slot prefab.");
+        }
+
+        private void CheckSlot(Platform pf, PlatformType expected, string slot, bool log)
+        {
+            if (pf == null)
             {
-                Destroy(gameObject);
+                if (log) Debug.LogError($"[PlatformSpawner] Slot '{slot}' KOSONG. " +
+                                        $"Tipe {expected} tidak akan muncul. Drag prefab-nya ke slot ini.");
                 return;
             }
-
-            Instance = this;
-            GameObject poolObj = new GameObject("[PlatformPool]");
-            poolObj.transform.SetParent(transform);
-            poolParent = poolObj.transform;
+            if (pf.Type != expected)
+            {
+                if (log) Debug.LogError($"[PlatformSpawner] Slot '{slot}' berisi prefab '{pf.name}' " +
+                                        $"dengan Platform Type = {pf.Type}, seharusnya {expected}. " +
+                                        $"Buka prefab '{pf.name}', ubah Platform Type ke {expected}, Apply. " +
+                                        $"Tipe {expected} dinonaktifkan sementara agar visual tidak salah.");
+                return;
+            }
+            valid.Add(expected);
         }
 
         private void Start()
         {
-            InitializePool();
-            SpawnStartingPlatforms();
+            foreach (PlatformType t in Order)
+                if (valid.Contains(t))
+                    for (int i = 0; i < prewarmPerType; i++)
+                    {
+                        Platform p = Create(t);
+                        if (p != null) pools[t].Enqueue(p);
+                    }
+
+            var pl = PlayerController.Instance;
+            startY = pl != null ? pl.transform.position.y : 0f;
+
+            float firstY = startY - 0.23f;
+            Spawn(PlatformType.Normal, new Vector3(0f, firstY, 0f), 0f, 0f);
+            highestRowY = firstY;
+            anchorX = 0f;
+            rowCount = 0;
+
+            for (int i = 0; i < 3; i++) SpawnRow(true);
+        }
+
+        private Platform PrefabFor(PlatformType t)
+        {
+            switch (t)
+            {
+                case PlatformType.Moving: return movingPrefab;
+                case PlatformType.Mushroom: return mushroomPrefab;
+                case PlatformType.Vanishing: return vanishingPrefab;
+                case PlatformType.Thorn: return thornPrefab;
+                default: return normalPrefab;
+            }
+        }
+
+        private Platform Create(PlatformType t)
+        {
+            Platform pf = PrefabFor(t);
+            if (pf == null) return null;
+            Platform p = Instantiate(pf, poolRoot);
+            p.gameObject.SetActive(false);
+            return p;
         }
 
         private void Update()
         {
-            if (GameManager.Instance != null && GameManager.Instance.CurrentState == GameState.GameOver)
+            var gm = GameManager.Instance;
+            var cam = CameraFollow.Instance;
+            if (cam == null || gm == null || gm.IsGameOver) return;
+
+            float ceiling = cam.TopBoundY + spawnAhead;
+            int guard = 0;
+            while (highestRowY < ceiling && guard++ < 30) SpawnRow(false);
+
+            float floor = cam.BottomBoundY - despawnBelow;
+            for (int i = active.Count - 1; i >= 0; i--)
             {
-                return;
-            }
-
-            CheckAndSpawnAhead();
-            CheckAndRecyclePlatforms();
-        }
-
-        private void InitializePool()
-        {
-            typePools[PlatformType.Standard] = new Queue<Platform>();
-            typePools[PlatformType.Moving] = new Queue<Platform>();
-            typePools[PlatformType.Fragile] = new Queue<Platform>();
-            typePools[PlatformType.Spring] = new Queue<Platform>();
-
-            int standardCount = Mathf.RoundToInt(initialPoolSize * 0.6f);
-            int movingCount = Mathf.RoundToInt(initialPoolSize * 0.2f);
-            int fragileCount = Mathf.RoundToInt(initialPoolSize * 0.1f);
-            int springCount = Mathf.RoundToInt(initialPoolSize * 0.1f);
-
-            PrewarmPool(PlatformType.Standard, standardCount);
-            PrewarmPool(PlatformType.Moving, movingCount);
-            PrewarmPool(PlatformType.Fragile, fragileCount);
-            PrewarmPool(PlatformType.Spring, springCount);
-
-            // Prewarm trap pool
-            for (int i = 0; i < initialTrapPoolSize; i++)
-            {
-                HazardTrap trap = CreateNewTrapInstance();
-                trap.ResetTrap();
-                trapPool.Enqueue(trap);
-            }
-        }
-
-        private void PrewarmPool(PlatformType type, int count)
-        {
-            for (int i = 0; i < count; i++)
-            {
-                Platform plat = CreateNewPlatformInstance(type);
-                plat.ResetPlatform();
-                typePools[type].Enqueue(plat);
-            }
-        }
-
-        private GameObject GetPrefabForType(PlatformType type)
-        {
-            switch (type)
-            {
-                case PlatformType.Standard:
-                    return standardPlatformPrefab != null ? standardPlatformPrefab : defaultPlatformPrefab;
-                case PlatformType.Moving:
-                    return movingPlatformPrefab != null ? movingPlatformPrefab : defaultPlatformPrefab;
-                case PlatformType.Fragile:
-                    return fragilePlatformPrefab != null ? fragilePlatformPrefab : defaultPlatformPrefab;
-                case PlatformType.Spring:
-                    return springPlatformPrefab != null ? springPlatformPrefab : defaultPlatformPrefab;
-                default:
-                    return defaultPlatformPrefab;
-            }
-        }
-
-        private Platform CreateNewPlatformInstance(PlatformType type)
-        {
-            GameObject prefab = GetPrefabForType(type);
-            GameObject obj;
-
-            if (prefab != null)
-            {
-                obj = Instantiate(prefab, poolParent);
-            }
-            else
-            {
-                obj = new GameObject($"Platform_{type}_Runtime");
-                obj.transform.SetParent(poolParent);
-
-                SpriteRenderer sr = obj.AddComponent<SpriteRenderer>();
-                sr.sprite = CreateDefaultPlatformSprite();
-                sr.sortingOrder = 1;
-
-                BoxCollider2D bc = obj.AddComponent<BoxCollider2D>();
-                bc.size = new Vector2(2.0f, 0.45f);
-
-                obj.AddComponent<Platform>();
-            }
-
-            Platform platformComp = obj.GetComponent<Platform>();
-            if (platformComp == null)
-            {
-                platformComp = obj.AddComponent<Platform>();
-            }
-
-            return platformComp;
-        }
-
-        private HazardTrap CreateNewTrapInstance()
-        {
-            GameObject obj;
-            if (spikeTrapPrefab != null)
-            {
-                obj = Instantiate(spikeTrapPrefab, poolParent);
-            }
-            else
-            {
-                obj = new GameObject("SpikeTrap_Runtime");
-                obj.transform.SetParent(poolParent);
-
-                SpriteRenderer sr = obj.AddComponent<SpriteRenderer>();
-                sr.color = new Color(0.9f, 0.2f, 0.2f, 1f);
-                sr.sortingOrder = 3;
-
-                BoxCollider2D bc = obj.AddComponent<BoxCollider2D>();
-                bc.size = new Vector2(0.85f, 0.75f);
-                bc.isTrigger = true;
-
-                obj.AddComponent<HazardTrap>();
-            }
-
-            HazardTrap trapComp = obj.GetComponent<HazardTrap>();
-            if (trapComp == null)
-            {
-                trapComp = obj.AddComponent<HazardTrap>();
-            }
-
-            return trapComp;
-        }
-
-        private Sprite CreateDefaultPlatformSprite()
-        {
-            int width = 64;
-            int height = 16;
-            Texture2D texture = new Texture2D(width, height, TextureFormat.RGBA32, false);
-            Color[] colors = new Color[width * height];
-
-            for (int y = 0; y < height; y++)
-            {
-                for (int x = 0; x < width; x++)
+                Platform p = active[i];
+                if (p == null) { active.RemoveAt(i); continue; }
+                if (p.transform.position.y < floor)
                 {
-                    bool border = (x == 0 || x == width - 1 || y == 0 || y == height - 1);
-                    colors[y * width + x] = border ? new Color(0.9f, 0.9f, 0.9f, 1f) : Color.white;
+                    p.gameObject.SetActive(false);
+                    if (!pools.ContainsKey(p.Type)) pools[p.Type] = new Queue<Platform>();
+                    pools[p.Type].Enqueue(p);
+                    active.RemoveAt(i);
                 }
             }
-
-            texture.SetPixels(colors);
-            texture.filterMode = FilterMode.Point;
-            texture.Apply();
-
-            return Sprite.Create(texture, new Rect(0, 0, width, height), new Vector2(0.5f, 0.5f), 32f);
         }
 
-        private void SpawnStartingPlatforms()
+        private int ZoneOf(float h) => h < midHeight ? 0 : (h < highHeight ? 1 : 2);
+
+        private ZoneMix AnchorMix(int z) => z == 0 ? earlyAnchor : (z == 1 ? midAnchor : highAnchor);
+        private ZoneMix ExtraMix(int z) => z == 0 ? earlyExtra : (z == 1 ? midExtra : highExtra);
+
+        private void SpawnRow(bool opening)
         {
-            // P1: Starting platform placed right under player start
-            SpawnPlatform(new Vector3(0f, -0.6f, 0f), PlatformType.Standard);
-            highestSpawnedY = -0.6f;
-            lastSpawnedX = 0f;
-            platformsSinceLastTrap = 10;
+            var cam = CameraFollow.Instance;
+            if (cam == null) return;
+            var player = PlayerController.Instance;
 
-            // Pre-spawn platforms up to camera top + buffer
-            float targetTop = 10.0f;
-            if (CameraFollow.Instance != null)
-            {
-                targetTop = CameraFollow.Instance.TopBoundY + spawnAheadDistance;
-            }
+            float h = highestRowY - startY;
+            int zone = ZoneOf(h);
 
-            while (highestSpawnedY < targetTop)
-            {
-                SpawnNextProceduralPlatform();
-            }
-        }
-
-        private void CheckAndSpawnAhead()
-        {
-            float targetTopY = 10.0f;
-
-            if (CameraFollow.Instance != null)
-            {
-                targetTopY = CameraFollow.Instance.TopBoundY + spawnAheadDistance;
-            }
-
-            while (highestSpawnedY < targetTopY)
-            {
-                SpawnNextProceduralPlatform();
-            }
-        }
-
-        /// <summary>
-        /// Calculates vertical gap range based on player height / progression.
-        /// Early: 2.0 - 2.3 | Mid: 2.2 - 2.6 | High: 2.4 - 2.8
-        /// </summary>
-        private Vector2 GetVerticalGapRange(float height, PlatformType type)
-        {
             Vector2 range;
-            if (height < 35f)
-            {
-                range = earlyGapRange;
-            }
-            else if (height < 100f)
-            {
-                float t = (height - 35f) / 65f;
-                range = Vector2.Lerp(earlyGapRange, midGapRange, t);
-            }
+            if (h < midHeight) range = gapEarly;
+            else if (h < highHeight)
+                range = Vector2.Lerp(gapEarly, gapMid, Mathf.InverseLerp(midHeight, highHeight, h));
             else
+                range = Vector2.Lerp(gapMid, gapHigh, Mathf.Clamp01((h - highHeight) / 90f));
+
+            float gap = Random.Range(range.x, range.y);
+            float maxJump = player != null ? player.MaxJumpHeight : 4.85f;
+            gap = Mathf.Min(gap, maxJump * 0.80f);
+
+            float y = highestRowY + gap;
+            float limit = cam.HalfWidth - horizontalPadding;
+            float maxDelta = MaxHorizontalDelta(gap, player);
+
+            rowSlots.Clear();
+
+            float[] lanes =
             {
-                float t = Mathf.Clamp01((height - 100f) / 100f);
-                range = Vector2.Lerp(midGapRange, highGapRange, t);
+                -cam.HalfWidth * laneSpread,
+                0f,
+                cam.HalfWidth * laneSpread
+            };
+
+            // ANCHOR: jalur wajib, selalu aman & dijamin terjangkau
+            int laneIndex = PickLane(lanes);
+            float desired = lanes[laneIndex] + Random.Range(-laneJitter, laneJitter);
+            float window = maxDelta * 0.90f;
+            float ax = Mathf.Clamp(desired, anchorX - window, anchorX + window);
+            ax = Mathf.Clamp(ax, -limit, limit);
+
+            PlatformType anchorType = opening
+                ? PlatformType.Normal
+                : Pick(AnchorMix(zone), true, h);
+
+            float aAmp = 0f, aSpd = 0f;
+            if (anchorType == PlatformType.Moving)
+            {
+                aAmp = Mathf.Max(0f, Mathf.Min(
+                    Random.Range(moveAmplitudeRange.x, moveAmplitudeRange.y),
+                    limit - Mathf.Abs(ax)));
+                aSpd = Random.Range(moveSpeedRange.x, moveSpeedRange.y);
+            }
+            Spawn(anchorType, new Vector3(ax, y, 0f), aAmp, aSpd);
+            rowSlots.Add(new Vector2(ax, aAmp));
+
+            // EXTRA: rute samping, boleh berisiko
+            int extraTarget = opening && rowCount == 0 ? 0 : ExtraCount(zone);
+            if (extraTarget > 0)
+            {
+                List<int> other = new List<int>();
+                for (int i = 0; i < lanes.Length; i++) if (i != laneIndex) other.Add(i);
+                Shuffle(other);
+
+                for (int i = 0; i < Mathf.Min(extraTarget, other.Count); i++)
+                {
+                    float ex = lanes[other[i]] + Random.Range(-laneJitter, laneJitter);
+                    ex = Mathf.Clamp(ex, -limit, limit);
+
+                    PlatformType et = Pick(ExtraMix(zone), false, h);
+                    float eAmp = et == PlatformType.Moving
+                        ? Random.Range(moveAmplitudeRange.x, moveAmplitudeRange.y)
+                        : 0f;
+
+                    eAmp = FitAmplitude(ex, eAmp, limit);
+                    if (float.IsNaN(eAmp)) continue;
+
+                    float eSpd = et == PlatformType.Moving
+                        ? Random.Range(moveSpeedRange.x, moveSpeedRange.y) : 0f;
+                    if (et != PlatformType.Moving) eAmp = 0f;
+
+                    Spawn(et, new Vector3(ex, y, 0f), eAmp, eSpd);
+                    rowSlots.Add(new Vector2(ex, eAmp));
+                }
             }
 
-            // Moving platforms oscillate dynamically across the screen.
-            // Cap their vertical gap slightly (max 2.45m) to ensure a comfortable landing window even at turn-around points.
-            if (type == PlatformType.Moving)
-            {
-                range.y = Mathf.Min(range.y, 2.45f);
-            }
-
-            return range;
+            highestRowY = y;
+            anchorX = ax;
+            rowCount++;
         }
 
-        /// <summary>
-        /// Calculates the next horizontal position using a widely spaced alternating left-center-right distribution
-        /// with simultaneous physics-based reachability guarantee and multi-candidate solver.
-        /// </summary>
-        private float CalculateNextHorizontalPosition(float leftBound, float rightBound, float gapY)
+        private PlatformType Pick(ZoneMix mix, bool anchor, float h)
         {
-            // 1. Determine zone of previous platform
-            // Left: < -0.55 | Center: [-0.55, 0.55] | Right: > 0.55
-            int lastZone; // -1 = Left, 0 = Center, 1 = Right
-            if (lastSpawnedX < -0.55f) lastZone = -1;
-            else if (lastSpawnedX > 0.55f) lastZone = 1;
-            else lastZone = 0;
+            weights[0] = mix.normal;
+            weights[1] = mix.moving;
+            weights[2] = mix.mushroom;
+            weights[3] = anchor ? 0f : mix.vanishing;
+            weights[4] = (anchor || h < thornMinHeight) ? 0f : mix.thorn;
 
-            // 2. Physical Reachability Limit Calculation:
-            // Calculate air time before player falls past gapY
-            float v0 = playerJumpForce;
-            float g = playerEffectiveGravity;
-            float discriminant = (v0 * v0) - (2f * g * gapY);
-
-            // Discriminant is positive as max theoretical jump is ~3.18m and max gap is 2.8m
-            float airTime = (v0 + Mathf.Sqrt(Mathf.Max(0.01f, discriminant))) / g;
-
-            // Compute maximum horizontal displacement during airTime considering acceleration
-            float tAccel = Mathf.Min(airTime, playerMoveSpeed / playerAcceleration);
-            float dAccel = 0.5f * playerAcceleration * tAccel * tAccel;
-            float dCruise = playerMoveSpeed * Mathf.Max(0f, airTime - tAccel);
-            float maxPhysicalTravel = dAccel + dCruise;
-
-            // Apply 75% safety factor + 0.85m platform half-width tolerance so human reaction timing is comfortable
-            float maxSafeHorizontalDelta = (maxPhysicalTravel * 0.75f) + 0.85f;
-
-            // 3. Multi-candidate solver: try wide alternating zones first
-            for (int attempt = 0; attempt < 6; attempt++)
+            float total = 0f;
+            for (int i = 0; i < 5; i++)
             {
-                int nextZone;
-                float roll = Random.value;
-
-                if (lastZone == -1)
-                {
-                    // From Left: 70% jump to Right, 20% jump to Center, 10% stay Left with offset
-                    if (roll < 0.70f) nextZone = 1;
-                    else if (roll < 0.90f) nextZone = 0;
-                    else nextZone = -1;
-                }
-                else if (lastZone == 1)
-                {
-                    // From Right: 70% jump to Left, 20% jump to Center, 10% stay Right with offset
-                    if (roll < 0.70f) nextZone = -1;
-                    else if (roll < 0.90f) nextZone = 0;
-                    else nextZone = 1;
-                }
-                else
-                {
-                    // From Center: 50% jump to Left, 50% jump to Right
-                    nextZone = (roll < 0.50f) ? -1 : 1;
-                }
-
-                // If later attempts, fallback towards center or closer zone
-                if (attempt >= 3)
-                {
-                    nextZone = 0; // Try center zone to reduce horizontal distance
-                }
-
-                float candidateX;
-                if (nextZone == -1)
-                {
-                    candidateX = Random.Range(-1.90f, -0.75f);
-                }
-                else if (nextZone == 1)
-                {
-                    candidateX = Random.Range(0.75f, 1.90f);
-                }
-                else
-                {
-                    candidateX = Random.Range(-0.40f, 0.40f);
-                }
-
-                // Prevent stacking right on top of previous platform
-                if (Mathf.Abs(candidateX - lastSpawnedX) < 0.65f)
-                {
-                    candidateX = (lastSpawnedX >= 0f) ? candidateX - 0.75f : candidateX + 0.75f;
-                }
-
-                candidateX = Mathf.Clamp(candidateX, leftBound, rightBound);
-
-                // Check physical reachability
-                float deltaX = Mathf.Abs(candidateX - lastSpawnedX);
-                if (deltaX <= maxSafeHorizontalDelta)
-                {
-                    return candidateX;
-                }
+                if (!valid.Contains(Order[i])) weights[i] = 0f;
+                weights[i] = Mathf.Max(0f, weights[i]);
+                total += weights[i];
             }
 
-            // Fallback: place smoothly at maximum safe reach towards target direction
-            float fallbackDir = (lastSpawnedX >= 0f) ? -1f : 1f;
-            float fallbackX = Mathf.Clamp(lastSpawnedX + (fallbackDir * maxSafeHorizontalDelta * 0.9f), leftBound, rightBound);
-            return fallbackX;
+            if (total <= 0f)
+            {
+                for (int i = 0; i < 3; i++)
+                    if (valid.Contains(Order[i])) return Order[i];
+                return PlatformType.Normal;
+            }
+
+            float r = Random.value * total;
+            for (int i = 0; i < 5; i++)
+            {
+                if (weights[i] <= 0f) continue;
+                if (r < weights[i]) return Order[i];
+                r -= weights[i];
+            }
+            return Order[0];
         }
 
-        private void SpawnNextProceduralPlatform()
+        private int ExtraCount(int zone)
         {
-            // 1. Select platform type with progressive difficulty first
-            PlatformType selectedType = SelectPlatformTypeForHeight(highestSpawnedY);
-
-            // 2. Calculate vertical gap within specified wide target range
-            Vector2 gapRange = GetVerticalGapRange(highestSpawnedY, selectedType);
-            float gap = Random.Range(gapRange.x, gapRange.y);
-            highestSpawnedY += gap;
-
-            // 3. Determine camera boundaries
-            float left = -2.0f;
-            float right = 2.0f;
-
-            if (CameraFollow.Instance != null)
-            {
-                left = CameraFollow.Instance.LeftBoundX + horizontalPadding;
-                right = CameraFollow.Instance.RightBoundX - horizontalPadding;
-            }
-
-            // 4. Compute widely spaced alternating horizontal placement with simultaneous reachability
-            float newX = CalculateNextHorizontalPosition(left, right, gap);
-            lastSpawnedX = newX;
-
-            Vector3 platformPos = new Vector3(newX, highestSpawnedY, 0f);
-
-            // 5. Spawn platform & track trap frequency
-            SpawnPlatform(platformPos, selectedType);
-            platformsSinceLastTrap++;
-
-            // 6. Occasionally spawn hazard spikes in a fair, non-blocking position
-            MaybeSpawnTrap(platformPos, selectedType, highestSpawnedY);
+            float two = zone == 0 ? extraTwoChance.x : (zone == 1 ? extraTwoChance.y : extraTwoChance.z);
+            float one = zone == 0 ? extraOneChance.x : (zone == 1 ? extraOneChance.y : extraOneChance.z);
+            float r = Random.value;
+            if (r < two) return 2;
+            if (r < two + one) return 1;
+            return 0;
         }
 
-        private PlatformType SelectPlatformTypeForHeight(float height)
+        private float FitAmplitude(float x, float amp, float limit)
         {
-            float roll = Random.value;
-
-            if (height < 35f)
+            amp = Mathf.Min(amp, limit - Mathf.Abs(x));
+            if (amp < 0f) return float.NaN;
+            foreach (Vector2 s in rowSlots)
             {
-                // Early zone: standard platforms with occasional springs
-                if (roll < 0.10f) return PlatformType.Spring;
-                if (roll < 0.15f) return PlatformType.Moving;
-                return PlatformType.Standard;
+                float need = platformWidth + 0.35f + s.y;
+                float room = Mathf.Abs(x - s.x) - need;
+                if (room < 0f) return float.NaN;
+                amp = Mathf.Min(amp, room);
             }
-            else if (height < 100f)
-            {
-                // Mid zone: moving and fragile platforms become more common
-                if (roll < 0.10f) return PlatformType.Spring;
-                if (roll < 0.35f) return PlatformType.Moving;
-                if (roll < 0.50f) return PlatformType.Fragile;
-                return PlatformType.Standard;
-            }
-            else
-            {
-                // High zone: full dynamic challenge combining all types
-                if (roll < 0.10f) return PlatformType.Spring;
-                if (roll < 0.40f) return PlatformType.Moving;
-                if (roll < 0.65f) return PlatformType.Fragile;
-                return PlatformType.Standard;
-            }
+            return amp < 0.35f ? 0f : amp;
         }
 
-        /// <summary>
-        /// Spawns a trap obstacle on a side of the platform while preserving a clear landing zone.
-        /// </summary>
-        private void MaybeSpawnTrap(Vector3 platformPosition, PlatformType type, float height)
+        private int PickLane(float[] lanes)
         {
-            // No traps in early zone (< 35m)
-            // Never place traps on Fragile platforms (already risky on their own)
-            // Ensure minimum platform separation between traps
-            if (height < 35f || type == PlatformType.Fragile || platformsSinceLastTrap < minPlatformGapBetweenTraps)
+            int best = 1;
+            float bestScore = float.NegativeInfinity;
+            for (int i = 0; i < lanes.Length; i++)
             {
-                return;
+                float d = Mathf.Abs(lanes[i] - anchorX);
+                float score = (d > 1.5f ? 2f : 0f) + Random.value;
+                if (score > bestScore) { bestScore = score; best = i; }
             }
-
-            float trapChance = height < 100f ? 0.08f : 0.14f;
-            if (Random.value > trapChance)
-            {
-                return;
-            }
-
-            // Platform width is 2.0 (-1.0 to +1.0).
-            // Place spike on either the left edge (-0.65) or right edge (+0.65).
-            // This leaves > 1.3 units of guaranteed clear landing surface on the opposite side.
-            float spikeOffsetSide = Random.value > 0.5f ? 0.65f : -0.65f;
-            Vector3 spikePos = new Vector3(platformPosition.x + spikeOffsetSide, platformPosition.y + 0.38f, 0f);
-
-            SpawnTrap(spikePos);
-            platformsSinceLastTrap = 0;
+            return best;
         }
 
-        private void SpawnPlatform(Vector3 position, PlatformType type)
+        private float MaxHorizontalDelta(float gap, PlayerController p)
         {
-            if (!typePools.ContainsKey(type))
-            {
-                typePools[type] = new Queue<Platform>();
-            }
-
-            Platform platform = typePools[type].Count > 0 ? typePools[type].Dequeue() : CreateNewPlatformInstance(type);
-            platform.Configure(type, position);
-            activePlatforms.Add(platform);
+            float vMax = p != null ? p.MaxSpeed : 12.5f;
+            float acc = p != null ? p.Acceleration : 95f;
+            float air = p != null ? p.AirTimeToHeight(gap) : 0.77f;
+            if (air < 0f) air = 0.4f;
+            float tAcc = Mathf.Min(air, vMax / acc);
+            float reach = 0.5f * acc * tAcc * tAcc + vMax * Mathf.Max(0f, air - tAcc);
+            return reach * 0.85f + 1.10f;
         }
 
-        private void SpawnTrap(Vector3 position)
+        private void Spawn(PlatformType type, Vector3 pos, float amp, float spd)
         {
-            HazardTrap trap = trapPool.Count > 0 ? trapPool.Dequeue() : CreateNewTrapInstance();
-            trap.Configure(position);
-            activeTraps.Add(trap);
+            if (!valid.Contains(type)) return;
+            if (!pools.ContainsKey(type)) pools[type] = new Queue<Platform>();
+            Queue<Platform> pool = pools[type];
+            Platform p = pool.Count > 0 ? pool.Dequeue() : Create(type);
+            if (p == null) return;
+            p.Configure(type, pos, amp, spd);
+            active.Add(p);
         }
 
-        private void CheckAndRecyclePlatforms()
+        private void Shuffle(List<int> list)
         {
-            float despawnY = -10f;
-
-            if (CameraFollow.Instance != null)
+            for (int i = list.Count - 1; i > 0; i--)
             {
-                despawnY = CameraFollow.Instance.BottomBoundY - despawnDistance;
+                int j = Random.Range(0, i + 1);
+                int tmp = list[i]; list[i] = list[j]; list[j] = tmp;
             }
-
-            // Recycle off-screen platforms
-            for (int i = activePlatforms.Count - 1; i >= 0; i--)
-            {
-                Platform plat = activePlatforms[i];
-                if (plat.transform.position.y < despawnY || !plat.gameObject.activeSelf)
-                {
-                    activePlatforms.RemoveAt(i);
-                    plat.ResetPlatform();
-                    if (!typePools.ContainsKey(plat.Type))
-                    {
-                        typePools[plat.Type] = new Queue<Platform>();
-                    }
-                    typePools[plat.Type].Enqueue(plat);
-                }
-            }
-
-            // Recycle off-screen hazard traps
-            for (int i = activeTraps.Count - 1; i >= 0; i--)
-            {
-                HazardTrap trap = activeTraps[i];
-                if (trap.transform.position.y < despawnY || !trap.gameObject.activeSelf)
-                {
-                    activeTraps.RemoveAt(i);
-                    trap.ResetTrap();
-                    trapPool.Enqueue(trap);
-                }
-            }
-        }
-
-        public void ResetAllPlatforms()
-        {
-            for (int i = activePlatforms.Count - 1; i >= 0; i--)
-            {
-                Platform plat = activePlatforms[i];
-                plat.ResetPlatform();
-                if (!typePools.ContainsKey(plat.Type))
-                {
-                    typePools[plat.Type] = new Queue<Platform>();
-                }
-                typePools[plat.Type].Enqueue(plat);
-            }
-            activePlatforms.Clear();
-
-            for (int i = activeTraps.Count - 1; i >= 0; i--)
-            {
-                HazardTrap trap = activeTraps[i];
-                trap.ResetTrap();
-                trapPool.Enqueue(trap);
-            }
-            activeTraps.Clear();
-
-            highestSpawnedY = -0.6f;
-            lastSpawnedX = 0f;
-            platformsSinceLastTrap = 10;
         }
     }
 }

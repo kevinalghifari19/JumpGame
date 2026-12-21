@@ -1,311 +1,228 @@
 using UnityEngine;
+using JumpUp.Player;
+#if UNITY_EDITOR
+using UnityEditor;
+#endif
 
 namespace JumpUp.CameraSystem
 {
-    /// <summary>
-    /// Infinite vertical parallax background for JUMP UP!
-    ///
-    /// Design
-    /// ──────
-    /// Two sprite tiles are repositioned analytically every frame so they always cover
-    /// the camera viewport — no accumulation drift, no gaps, no empty edges ever.
-    ///
-    /// Parallax model
-    /// ──────────────
-    /// A "virtual background origin" scrolls slower than the camera:
-    ///
-    ///     bgOriginY = startBgY + (camY - startCamY) * parallaxFactor
-    ///
-    /// parallaxFactor = 0  → background is pinned to world (fully static)
-    /// parallaxFactor = 1  → background moves 1:1 with camera (no parallax effect)
-    /// parallaxFactor = 0.3 → background moves 30% as fast → sky drifts slowly upward
-    ///
-    /// Tile placement
-    /// ──────────────
-    /// Given bgOriginY and tileWorldHeight we compute which repeating tile row the
-    /// bottom of the camera currently sits in, then place:
-    ///   TileA = that row's tile (bottom of stack)
-    ///   TileB = one tile above TileA
-    ///
-    /// Two stacked tiles are always taller than the viewport, so the sky is always covered.
-    /// TileB uses flipX=true so the moon appears on the opposite side — reduces obvious
-    /// repetition without requiring a second sprite asset.
-    ///
-    /// Portrait-aware · Unity 6.3 LTS / URP 2D · zero physics/gameplay side-effects.
-    /// </summary>
+    public enum BackgroundMode { Locked, Scroll, Mirror }
+
     [ExecuteAlways]
-    [DefaultExecutionOrder(20)]   // runs after CameraFollow (default order -50)
+    [DefaultExecutionOrder(20)]
+    [RequireComponent(typeof(SpriteRenderer))]
     public class BackgroundController : MonoBehaviour
     {
-        // ── Inspector fields ──────────────────────────────────────────────────
-
         [Header("Sprite")]
-        [Tooltip("Night-sky sprite to use as background. Assigned from the scene.")]
         [SerializeField] private Sprite backgroundSprite;
 
-        [Header("Parallax")]
-        [Tooltip(
-            "How much the background moves relative to camera.\n" +
-            "0 = fully pinned to world (static).\n" +
-            "1 = moves 1:1 with camera (no depth effect).\n" +
-            "0.2–0.4 gives a beautiful slow-drifting sky feel.")]
-        [Range(0f, 1f)]
-        [SerializeField] private float parallaxFactor = 0.3f;
-
-        [Header("Coverage")]
-        [Tooltip("Scale margin added on top of exact-fit scale. 1.02 = 2% safety bleed.")]
-        [Range(1f, 1.3f)]
-        [SerializeField] private float coverageMargin = 1.02f;
-
-        [Header("Sorting")]
-        [Tooltip("Render behind all gameplay objects. Must be lower than platform/player sorting order.")]
+        [Header("Mode")]
+        [SerializeField] private BackgroundMode mode = BackgroundMode.Mirror;
+        [Range(0f, 1f)][SerializeField] private float parallax = 0.3f;
+        [Tooltip("Pengali ukuran DI ATAS skala otomatis. Ini knob untuk mengatur besar, bukan Transform.")]
+        [Range(0.5f, 3f)][SerializeField] private float scaleMultiplier = 1f;
+        [SerializeField] private float coverMargin = 1.0f;
         [SerializeField] private int sortingOrder = -100;
+        [SerializeField] private float backgroundZ = 10f;
 
-        // ── Runtime state ─────────────────────────────────────────────────────
+        [Header("Altitude Mood")]
+        [SerializeField] private bool useAltitudeMood = true;
+        [SerializeField] private float duskStart = 35f;
+        [SerializeField] private float nightFull = 150f;
+        [SerializeField] private Color duskTint = new Color(0.70f, 0.60f, 0.88f);
+        [SerializeField] private Color nightTint = new Color(0.36f, 0.34f, 0.64f);
 
-        private Camera       cam;
-        private Transform    tileA;
-        private Transform    tileB;
-        private SpriteRenderer rendA;
-        private SpriteRenderer rendB;
+        [Header("Editor")]
+        [SerializeField] private bool previewInEditMode = true;
 
-        /// <summary>World-unit height of one scaled tile.</summary>
-        private float tileWorldHeight;
+        private const string TileBName = "BG_TileB";
 
-        /// <summary>Camera Y at the moment Build() ran — parallax reference.</summary>
-        private float startCamY;
-
-        /// <summary>Background origin world Y at the moment Build() ran.</summary>
-        private float startBgY;
-
-        /// <summary>Uniform scale applied to both tiles.</summary>
-        private float tileScale;
-
-        // ── Singleton ─────────────────────────────────────────────────────────
-        public static BackgroundController Instance { get; private set; }
-
-        // ─────────────────────────────────────────────────────────────────────
-        // Unity lifecycle
-        // ─────────────────────────────────────────────────────────────────────
-
-        private void Awake()
-        {
-            if (Instance != null && Instance != this)
-            {
-                if (Application.isPlaying) Destroy(gameObject);
-                return;
-            }
-            Instance = this;
-        }
-
-        private void Start()
-        {
-            Build();
-        }
-
-        private void LateUpdate()
-        {
-            UpdateTilePositions();
-        }
-
-#if UNITY_EDITOR
-        private void OnValidate()
-        {
-            if (!Application.isPlaying) Build();
-        }
+        private SpriteRenderer rootSr, tileBSr;
+        private Transform tileBTr;
+        private Camera cam;
+        private float startCamY, startY;
+        private bool anchored;
 
         private void OnEnable()
         {
-            if (!Application.isPlaying) Build();
+            anchored = false;
+            PurgeSavedTiles();
+#if UNITY_EDITOR
+            EditorApplication.update -= EditorTick;
+            EditorApplication.update += EditorTick;
+#endif
+        }
+
+        private void OnDisable()
+        {
+#if UNITY_EDITOR
+            EditorApplication.update -= EditorTick;
+#endif
+            PurgeSavedTiles();
+        }
+
+        private void LateUpdate() => Tick();
+
+#if UNITY_EDITOR
+        private void EditorTick()
+        {
+            if (Application.isPlaying) return;
+            if (EditorApplication.isCompiling || EditorApplication.isUpdating) return;
+            Tick();
         }
 #endif
 
-        // ─────────────────────────────────────────────────────────────────────
-        // Setup
-        // ─────────────────────────────────────────────────────────────────────
-
-        private void Build()
+        // Tile tidak boleh tersimpan di scene — sumber bug "habis restart jadi besar".
+        private void PurgeSavedTiles()
         {
-            ResolveCamera();
-            ResolveSprite();
-            DestroyOldTiles();
-
-            if (cam == null || backgroundSprite == null) return;
-
-            tileScale       = ComputeUniformScale();
-            tileWorldHeight = (backgroundSprite.rect.height / backgroundSprite.pixelsPerUnit) * tileScale;
-
-            tileA = CreateTile("BG_TileA", tileScale, flipX: false);
-            tileB = CreateTile("BG_TileB", tileScale, flipX: true);   // mirrored to vary moon position
-
-            startCamY = cam.transform.position.y;
-            startBgY  = startCamY;   // background origin starts at camera position
-
-            // Do an immediate placement so tiles are correct before first rendered frame
-            PlaceTiles(startCamY);
-        }
-
-        private void ResolveCamera()
-        {
-            if (CameraFollow.Instance != null && CameraFollow.Instance.Cam != null)
-                cam = CameraFollow.Instance.Cam;
-            else
-                cam = Camera.main;
-        }
-
-        private void ResolveSprite()
-        {
-            if (backgroundSprite == null)
-            {
-                SpriteRenderer sr = GetComponent<SpriteRenderer>();
-                if (sr != null) backgroundSprite = sr.sprite;
-            }
-        }
-
-        private void DestroyOldTiles()
-        {
-            // Destroy children named BG_TileA / BG_TileB
             for (int i = transform.childCount - 1; i >= 0; i--)
             {
-                Transform c = transform.GetChild(i);
-                if (c.name == "BG_TileA" || c.name == "BG_TileB")
-                {
-                    if (Application.isPlaying) Destroy(c.gameObject);
-                    else                       DestroyImmediate(c.gameObject);
-                }
+                Transform ch = transform.GetChild(i);
+                if (ch.name != TileBName) continue;
+                if (Application.isPlaying) Destroy(ch.gameObject);
+                else DestroyImmediate(ch.gameObject);
             }
-
-            // Also sweep for any scene-level orphans left by earlier builds
-            SweepOrphan("BG_TileA");
-            SweepOrphan("BG_TileB");
-
-            tileA = tileB = null;
-            rendA = rendB = null;
+            tileBTr = null;
+            tileBSr = null;
         }
 
-        private void SweepOrphan(string tileName)
+        [ContextMenu("Rebuild Tiles")]
+        public void RebuildTiles()
         {
-            GameObject go = GameObject.Find(tileName);
-            if (go != null)
+            PurgeSavedTiles();
+            anchored = false;
+            Tick();
+        }
+
+        [ContextMenu("Log Background Diagnostics")]
+        public void LogDiagnostics()
+        {
+            Sprite s = backgroundSprite != null ? backgroundSprite
+                     : (rootSr != null ? rootSr.sprite : null);
+            if (s == null) { Debug.LogWarning("[Background] Sprite belum di-assign."); return; }
+
+            float hh = Camera.main != null ? Camera.main.orthographicSize : 5.625f;
+            float viewH = hh * 2f, viewW = viewH * GameViewport.TargetAspect;
+            Vector2 sz = s.bounds.size;
+            float scale = Mathf.Max(viewW / sz.x, viewH / sz.y) * Mathf.Max(1f, coverMargin) * scaleMultiplier;
+
+            Debug.Log($"[Background] sprite='{s.name}' pixel={s.rect.width}x{s.rect.height} " +
+                      $"PPU={s.pixelsPerUnit} bounds={sz.x:F3}x{sz.y:F3} unit | " +
+                      $"view={viewW:F2}x{viewH:F2} | scale={scale:F3} | tileH={sz.y * scale:F3} | " +
+                      $"PPU ideal={(s.rect.width / viewW):F1}");
+        }
+
+        public void ResetToCamera() { anchored = false; Tick(); }
+
+        private void Tick()
+        {
+            if (!Application.isPlaying && !previewInEditMode) return;
+
+            if (cam == null) cam = Camera.main;
+            if (cam == null) return;
+
+            if (rootSr == null) rootSr = GetComponent<SpriteRenderer>();
+            if (rootSr == null) rootSr = gameObject.AddComponent<SpriteRenderer>();
+
+            Sprite s = backgroundSprite != null ? backgroundSprite : rootSr.sprite;
+            if (s == null)
             {
-                if (Application.isPlaying) Destroy(go);
-                else                       DestroyImmediate(go);
-            }
-        }
-
-        // ─────────────────────────────────────────────────────────────────────
-        // Scale computation
-        // ─────────────────────────────────────────────────────────────────────
-
-        /// <summary>
-        /// Returns the uniform scale that makes the sprite cover the full camera viewport.
-        /// Uses Mathf.Max(scaleH, scaleW) so the larger axis always fills — aspect preserved, cropped.
-        /// </summary>
-        private float ComputeUniformScale()
-        {
-            float orthoSize = cam.orthographic ? cam.orthographicSize : 5f;
-            float viewH     = orthoSize * 2f;
-            float viewW     = viewH * cam.aspect;
-
-            float spriteH   = backgroundSprite.rect.height / backgroundSprite.pixelsPerUnit;
-            float spriteW   = backgroundSprite.rect.width  / backgroundSprite.pixelsPerUnit;
-
-            if (spriteH < 0.0001f) spriteH = 1f;
-            if (spriteW < 0.0001f) spriteW = 1f;
-
-            float scaleH = viewH / spriteH;
-            float scaleW = viewW / spriteW;
-
-            // coverageMargin adds a small safety bleed so sub-pixel gaps never appear
-            return Mathf.Max(scaleH, scaleW) * coverageMargin;
-        }
-
-        private Transform CreateTile(string tileName, float scale, bool flipX)
-        {
-            GameObject go = new GameObject(tileName);
-            go.transform.SetParent(transform, worldPositionStays: false);
-
-            SpriteRenderer sr   = go.AddComponent<SpriteRenderer>();
-            sr.sprite            = backgroundSprite;
-            sr.sortingOrder      = sortingOrder;
-            sr.maskInteraction   = SpriteMaskInteraction.None;
-            sr.drawMode          = SpriteDrawMode.Simple;
-            sr.flipX             = flipX;
-
-            go.transform.localScale = new Vector3(scale, scale, 1f);
-
-            if (tileName == "BG_TileA") rendA = sr;
-            else                        rendB = sr;
-
-            return go.transform;
-        }
-
-        // ─────────────────────────────────────────────────────────────────────
-        // Per-frame update
-        // ─────────────────────────────────────────────────────────────────────
-
-        private void UpdateTilePositions()
-        {
-            if (cam == null || tileA == null || tileB == null) return;
-
-            float camY = cam.transform.position.y;
-
-            // Rebuild camera reference if cam moved before Build() ran (edge case in Editor)
-            if (!Application.isPlaying && tileWorldHeight < 0.001f)
-            {
-                Build();
+                if (rootSr.enabled) rootSr.enabled = false;
+                if (tileBSr != null && tileBSr.enabled) tileBSr.enabled = false;
                 return;
             }
 
-            PlaceTiles(camY);
+            if (!rootSr.enabled) rootSr.enabled = true;
+            if (rootSr.sprite != s) rootSr.sprite = s;
+            if (rootSr.sortingOrder != sortingOrder) rootSr.sortingOrder = sortingOrder;
+
+            if (!anchored)
+            {
+                startCamY = cam.transform.position.y;
+                var pl = PlayerController.Instance;
+                startY = pl != null ? pl.transform.position.y : 0f;
+                anchored = true;
+            }
+
+            float hh = cam.orthographic ? cam.orthographicSize : 5.625f;
+            float viewH = hh * 2f;
+            float viewW = viewH * GameViewport.TargetAspect;
+
+            Vector2 sz = s.bounds.size;
+            if (sz.x < 0.0001f || sz.y < 0.0001f) return;
+
+            float scale = Mathf.Max(viewW / sz.x, viewH / sz.y)
+                        * Mathf.Max(1f, coverMargin) * scaleMultiplier;
+            float tileH = sz.y * scale;
+            Vector3 sc = new Vector3(scale, scale, 1f);
+            float camY = cam.transform.position.y;
+            float camX = cam.transform.position.x;
+
+            if (mode == BackgroundMode.Locked)
+            {
+                EnsureTileB(false);
+                Apply(rootSr, new Vector3(camX, camY, backgroundZ), sc, false);
+            }
+            else
+            {
+                EnsureTileB(true);
+                float bgY = startCamY + (camY - startCamY) * parallax;
+                int row = Mathf.FloorToInt((camY - hh - bgY) / tileH + 0.5f);
+                float centerA = bgY + row * tileH;
+                bool mirror = mode == BackgroundMode.Mirror;
+
+                Apply(rootSr, new Vector3(camX, centerA, backgroundZ), sc, mirror && (row & 1) != 0);
+                if (tileBSr != null)
+                    Apply(tileBSr, new Vector3(camX, centerA + tileH, backgroundZ), sc,
+                          mirror && ((row + 1) & 1) != 0);
+            }
+
+            Color tint = Color.white;
+            if (useAltitudeMood && Application.isPlaying)
+            {
+                var pl = PlayerController.Instance;
+                float alt = pl != null ? Mathf.Max(0f, pl.transform.position.y - startY) : 0f;
+                float t = Mathf.InverseLerp(duskStart, nightFull, alt);
+                tint = Color.Lerp(
+                    Color.Lerp(Color.white, duskTint, Mathf.Clamp01(t * 2f)),
+                    nightTint, Mathf.Clamp01(t * 2f - 1f));
+            }
+            if (rootSr.color != tint) rootSr.color = tint;
+            if (tileBSr != null && tileBSr.color != tint) tileBSr.color = tint;
         }
 
-        /// <summary>
-        /// Analytically computes where both tiles must sit so they cover the camera viewport.
-        /// No delta accumulation → no drift error possible, even at score 10 000+.
-        /// </summary>
-        private void PlaceTiles(float camY)
+        private void EnsureTileB(bool needed)
         {
-            if (tileWorldHeight < 0.001f) return;
+            if (!needed)
+            {
+                if (tileBTr != null && tileBTr.gameObject.activeSelf)
+                    tileBTr.gameObject.SetActive(false);
+                return;
+            }
 
-            // ── 1.  Background virtual origin ─────────────────────────────────
-            // The background scrolls at parallaxFactor of the camera's total ascent.
-            // This is computed fresh every frame from startCamY — zero drift over time.
-            float totalCamDelta = camY - startCamY;
-            float bgOriginY     = startBgY + totalCamDelta * parallaxFactor;
-
-            // ── 2.  Which repeating tile row covers the camera bottom? ─────────
-            // "Row index" of the camera's bottom edge relative to bgOriginY.
-            float camBottom   = camY - cam.orthographicSize - 0.5f;   // 0.5 safety below
-            float rowFloat    = (camBottom - bgOriginY) / tileWorldHeight;
-            int   rowIndex    = Mathf.FloorToInt(rowFloat);
-
-            // ── 3.  Place TileA at that row, TileB one row above ──────────────
-            float tileAY = bgOriginY + rowIndex * tileWorldHeight;
-            float tileBY = tileAY + tileWorldHeight;
-
-            // Keep all background tiles at z = 1  (camera at z = -10, gameplay at z = 0)
-            tileA.position = new Vector3(0f, tileAY, 1f);
-            tileB.position = new Vector3(0f, tileBY, 1f);
+            if (tileBTr == null)
+            {
+                GameObject go = new GameObject(TileBName);
+                go.hideFlags = HideFlags.DontSave;
+                go.transform.SetParent(transform, false);
+                tileBTr = go.transform;
+                tileBSr = go.AddComponent<SpriteRenderer>();
+            }
+            if (tileBSr == null) tileBSr = tileBTr.GetComponent<SpriteRenderer>();
+            if (!tileBTr.gameObject.activeSelf) tileBTr.gameObject.SetActive(true);
+            if (tileBSr.sprite != rootSr.sprite) tileBSr.sprite = rootSr.sprite;
+            if (tileBSr.sortingOrder != sortingOrder) tileBSr.sortingOrder = sortingOrder;
+            if (tileBSr.sharedMaterial != rootSr.sharedMaterial)
+                tileBSr.sharedMaterial = rootSr.sharedMaterial;
+            if (!tileBSr.enabled) tileBSr.enabled = true;
         }
 
-        // ─────────────────────────────────────────────────────────────────────
-        // Public API
-        // ─────────────────────────────────────────────────────────────────────
-
-        /// <summary>
-        /// Resets the parallax anchor to the current camera position.
-        /// Call this when restarting the game so the background origin is re-synced.
-        /// </summary>
-        public void ResetToCamera()
+        private void Apply(SpriteRenderer sr, Vector3 pos, Vector3 scale, bool flipY)
         {
-            if (cam == null) ResolveCamera();
-            if (cam == null) return;
-
-            startCamY = cam.transform.position.y;
-            startBgY  = startCamY;
-
-            PlaceTiles(startCamY);
+            Transform t = sr.transform;
+            if ((t.position - pos).sqrMagnitude > 1e-6f) t.position = pos;
+            if ((t.localScale - scale).sqrMagnitude > 1e-6f) t.localScale = scale;
+            if (sr.flipY != flipY) sr.flipY = flipY;
         }
     }
 }

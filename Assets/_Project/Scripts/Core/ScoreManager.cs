@@ -3,150 +3,87 @@ using UnityEngine;
 
 namespace JumpUp.Core
 {
-    /// <summary>
-    /// Tracks height-based score, combo bonuses, and persistent high score.
-    /// Compatible with Unity 6.3.
-    /// </summary>
-    [DefaultExecutionOrder(-90)]
-    public class ScoreManager : MonoBehaviour
+    public enum ScoreMode { MaxHeight, HighestLanding }
+
+    [DefaultExecutionOrder(-190)]
+    public sealed class ScoreManager : MonoBehaviour
     {
         public static ScoreManager Instance { get; private set; }
 
-        private const string HighScoreKey = "JUMP_UP_HIGH_SCORE";
-
-        [Header("Settings")]
-        [Tooltip("Points awarded per vertical unit climbed.")]
-        [SerializeField] private float pointsPerUnit = 10f;
-
-        [Header("Runtime State")]
-        [SerializeField] private int currentScore;
-        [SerializeField] private int highScore;
-        [SerializeField] private float highestY;
-        [SerializeField] private float startY;
-        [SerializeField] private int bonusScore;
-
-        public int CurrentScore => currentScore;
-        public int HighScore => highScore;
-        public bool IsNewHighScore => currentScore > highScore;
-
         public static event Action<int> OnScoreUpdated;
-        public static event Action<int> OnHighScoreUpdated;
-        public static event Action OnNewHighScoreAchieved;
+        public static event Action<int> OnRunFinished;
 
-        private bool newHighScoreTriggered;
+        [Header("Pengukuran")]
+        [Tooltip("MaxHeight = puncak lompatan ikut dihitung. HighestLanding = hanya awan yang dipijak.")]
+        [SerializeField] private ScoreMode scoreMode = ScoreMode.MaxHeight;
+        [Tooltip("Berapa world unit untuk 1 meter. 1 = karakter setinggi 1 meter.")]
+        [SerializeField] private float unitsPerMeter = 1f;
+
+        private float startY, highestY, landedY;
+        private int score;
+        private bool finished;
+
+        public int Score => score;
+        public bool Finished => finished;
+        public float StartY => startY;
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        private static void ResetStatics()
+        {
+            Instance = null;
+            OnScoreUpdated = null;
+            OnRunFinished = null;
+        }
 
         private void Awake()
         {
-            if (Instance != null && Instance != this)
-            {
-                Destroy(gameObject);
-                return;
-            }
-
+            if (Instance != null && Instance != this) { Destroy(gameObject); return; }
             Instance = this;
-            LoadHighScore();
+            if (unitsPerMeter < 0.01f) unitsPerMeter = 1f;
         }
 
-        private void OnEnable()
+        private void OnDestroy() { if (Instance == this) Instance = null; }
+
+        private void OnEnable() { GameManager.OnGameOver += FinishRun; }
+        private void OnDisable() { GameManager.OnGameOver -= FinishRun; }
+
+        public void InitializeStartingHeight(float feetY)
         {
-            GameManager.OnGameOver += HandleGameOver;
+            startY = feetY;
+            highestY = feetY;
+            landedY = feetY;
+            score = 0;
+            finished = false;
+            OnScoreUpdated?.Invoke(0);
         }
 
-        private void OnDisable()
+        public void ReportHeight(float feetY)
         {
-            GameManager.OnGameOver -= HandleGameOver;
+            if (finished) return;
+            if (feetY > highestY) highestY = feetY;
+            if (scoreMode == ScoreMode.MaxHeight) Recalculate(highestY);
         }
 
-        /// <summary>
-        /// Initializes the baseline Y position for scoring.
-        /// </summary>
-        public void InitializeStartingHeight(float initialY)
+        public void ReportLanding(float platformTopY)
         {
-            startY = initialY;
-            highestY = initialY;
-            currentScore = 0;
-            bonusScore = 0;
-            newHighScoreTriggered = false;
-            OnScoreUpdated?.Invoke(currentScore);
+            if (finished) return;
+            if (platformTopY > landedY) landedY = platformTopY;
+            if (scoreMode == ScoreMode.HighestLanding) Recalculate(landedY);
         }
 
-        /// <summary>
-        /// Updates the score based on the player's peak height.
-        /// Score only increases monotonically as the player ascends.
-        /// </summary>
-        public void UpdateHeight(float playerY)
+        private void Recalculate(float y)
         {
-            if (playerY > highestY)
-            {
-                highestY = playerY;
-                int heightPoints = Mathf.FloorToInt((highestY - startY) * pointsPerUnit);
-                if (heightPoints < 0) heightPoints = 0;
-
-                int calculatedTotal = heightPoints + bonusScore;
-                if (calculatedTotal > currentScore)
-                {
-                    currentScore = calculatedTotal;
-                    OnScoreUpdated?.Invoke(currentScore);
-
-                    if (currentScore > highScore)
-                    {
-                        if (!newHighScoreTriggered && highScore > 0)
-                        {
-                            newHighScoreTriggered = true;
-                            OnNewHighScoreAchieved?.Invoke();
-                        }
-                        highScore = currentScore;
-                        OnHighScoreUpdated?.Invoke(highScore);
-                    }
-                }
-            }
+            int s = Mathf.Max(0, Mathf.FloorToInt((y - startY) / unitsPerMeter));
+            if (s == score) return;
+            score = s;
+            OnScoreUpdated?.Invoke(score);
         }
 
-        /// <summary>
-        /// Adds bonus points (e.g., from collecting items or bouncing on springs).
-        /// </summary>
-        public void AddBonusScore(int bonus)
+        private void FinishRun()
         {
-            if (bonus <= 0) return;
-            bonusScore += bonus;
-            currentScore += bonus;
-            OnScoreUpdated?.Invoke(currentScore);
-
-            if (currentScore > highScore)
-            {
-                highScore = currentScore;
-                OnHighScoreUpdated?.Invoke(highScore);
-            }
-        }
-
-        private void HandleGameOver()
-        {
-            SaveHighScore();
-        }
-
-        private void LoadHighScore()
-        {
-            highScore = PlayerPrefs.GetInt(HighScoreKey, 0);
-            OnHighScoreUpdated?.Invoke(highScore);
-        }
-
-        private void SaveHighScore()
-        {
-            if (currentScore > PlayerPrefs.GetInt(HighScoreKey, 0))
-            {
-                PlayerPrefs.SetInt(HighScoreKey, currentScore);
-                PlayerPrefs.Save();
-            }
-        }
-
-        /// <summary>
-        /// Resets the persistent high score (useful for testing and settings menus).
-        /// </summary>
-        public void ResetHighScore()
-        {
-            PlayerPrefs.DeleteKey(HighScoreKey);
-            highScore = 0;
-            OnHighScoreUpdated?.Invoke(0);
+            if (finished) return;
+            finished = true;
+            OnRunFinished?.Invoke(score);
         }
     }
 }
