@@ -1,6 +1,4 @@
-using System.Collections;
 using UnityEngine;
-using UnityEngine.UI;
 using UnityEngine.InputSystem;
 using UnityEngine.InputSystem.UI;
 using TMPro;
@@ -9,6 +7,14 @@ using JumpUp.Audio;
 
 namespace JumpUp.UI
 {
+    /// <summary>
+    /// Satu-satunya pemilik input menu.
+    ///   Ready    : SPACE = mulai,  Q = keluar
+    ///   Playing  : ESC   = pause
+    ///   Paused   : SPACE = lanjut, Q = keluar
+    ///   GameOver : SPACE = ulang
+    ///   Kapan pun: M     = mute / unmute semua audio
+    /// </summary>
     [DefaultExecutionOrder(10)]
     public class UIManager : MonoBehaviour
     {
@@ -17,31 +23,16 @@ namespace JumpUp.UI
         [Header("Panels")]
         [SerializeField] private GameObject readyPanel;
         [SerializeField] private GameObject inGamePanel;
-        [SerializeField] private GameObject gameOverPanel;
         [SerializeField] private GameObject pausePanel;
+        [SerializeField] private GameObject gameOverPanel;
 
-        [Header("Skor Berjalan")]
-        [SerializeField] private TMP_Text scoreTextTMP;
-        [SerializeField] private Text scoreTextLegacy;
+        [Header("Angka (TextMeshPro)")]
+        [SerializeField] private TMP_Text scoreText;
+        [SerializeField] private TMP_Text finalScoreText;
 
-        [Header("Skor Akhir")]
-        [SerializeField] private TMP_Text finalScoreTextTMP;
-        [SerializeField] private Text finalScoreTextLegacy;
-        [SerializeField] private Button restartButton;
-
-        [Header("Tombol Opsional")]
-        [SerializeField] private Button pauseButton;
-        [SerializeField] private Button resumeButton;
-        [SerializeField] private Button pauseRestartButton;
-        [SerializeField] private Button quitButton;
-        [SerializeField] private Button muteButton;
-        [SerializeField] private TMP_Text muteLabelTMP;
-        [SerializeField] private Text muteLabelLegacy;
-
-        [Header("Format")]
-        [SerializeField] private string unitLabel = "m";
-        [SerializeField] private string finalPrefix = "SCORE: ";
-        [SerializeField] private TMP_Text promptTMP;
+        [Header("Audio (opsional)")]
+        [Tooltip("Teks kecil penanda SOUND ON / OFF. Boleh dikosongkan.")]
+        [SerializeField] private TMP_Text soundIndicator;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
         private static void ResetStatics() => Instance = null;
@@ -53,28 +44,6 @@ namespace JumpUp.UI
 
             var module = FindFirstObjectByType<InputSystemUIInputModule>();
             if (module != null) module.AssignDefaultActions();
-
-            Bind(restartButton, () => GameManager.Instance?.RestartGame());
-            Bind(pauseButton, () => GameManager.Instance?.TogglePause());
-            Bind(resumeButton, () => GameManager.Instance?.TogglePause());
-            Bind(pauseRestartButton, () => GameManager.Instance?.RestartGame());
-            Bind(quitButton, () => GameManager.Instance?.QuitGame());
-            Bind(muteButton, () =>
-            {
-                AudioManager.Instance?.ToggleMute();
-                RefreshMuteLabel();
-            });
-        }
-
-        private void Bind(Button b, System.Action action)
-        {
-            if (b == null) return;
-            b.onClick.RemoveAllListeners();
-            b.onClick.AddListener(() =>
-            {
-                AudioManager.Instance?.PlayClick();
-                action();
-            });
         }
 
         private void OnDestroy() { if (Instance == this) Instance = null; }
@@ -94,81 +63,81 @@ namespace JumpUp.UI
         private void Start()
         {
             HandleScoreUpdated(ScoreManager.Instance != null ? ScoreManager.Instance.Score : 0);
-            RefreshMuteLabel();
-            HandleStateChanged(GameManager.Instance != null
-                ? GameManager.Instance.State : GameState.Ready);
-            if (promptTMP != null) StartCoroutine(PromptPulse());
+            HandleStateChanged(GameManager.Instance != null ? GameManager.Instance.State : GameState.Ready);
+            RefreshSoundIndicator();
         }
 
         private void Update()
         {
-            var gm = GameManager.Instance;
             var kb = Keyboard.current;
-            if (gm == null || kb == null) return;
+            if (kb == null) return;
 
-            if (gm.IsGameOver &&
-                (kb.rKey.wasPressedThisFrame ||
-                 kb.spaceKey.wasPressedThisFrame ||
-                 kb.enterKey.wasPressedThisFrame ||
-                 kb.numpadEnterKey.wasPressedThisFrame))
+            if (kb.mKey.wasPressedThisFrame)
             {
-                gm.RestartGame();
+                AudioManager.Instance?.ToggleMute();
+                RefreshSoundIndicator();
+            }
+
+            var gm = GameManager.Instance;
+            if (gm == null) return;
+
+            bool space = kb.spaceKey.wasPressedThisFrame;
+            bool q     = kb.qKey.wasPressedThisFrame;
+            bool esc   = kb.escapeKey.wasPressedThisFrame;
+
+            switch (gm.State)
+            {
+                case GameState.Ready:
+                    if (space)
+                    {
+                        AudioManager.Instance?.PlayStart();
+                        gm.StartGame();
+                    }
+                    else if (q) gm.QuitGame();
+                    break;
+
+                case GameState.Playing:
+                    if (esc) gm.Pause();
+                    break;
+
+                case GameState.Paused:
+                    if (space) gm.Resume();
+                    else if (q) gm.QuitGame();
+                    break;
+
+                case GameState.GameOver:
+                    if (space) gm.RestartGame();
+                    break;
             }
         }
 
-        private void HandleStateChanged(GameState state)
+        private void HandleStateChanged(GameState s)
         {
-            if (readyPanel != null) readyPanel.SetActive(state == GameState.Ready);
-            if (inGamePanel != null)
-                inGamePanel.SetActive(state == GameState.Playing ||
-                                      state == GameState.Paused ||
-                                      state == GameState.GameOver);
-            if (pausePanel != null) pausePanel.SetActive(state == GameState.Paused);
-            if (gameOverPanel != null) gameOverPanel.SetActive(state == GameState.GameOver);
+            if (readyPanel != null)    readyPanel.SetActive(s == GameState.Ready);
+            if (inGamePanel != null)   inGamePanel.SetActive(s == GameState.Playing);
+            if (pausePanel != null)    pausePanel.SetActive(s == GameState.Paused);
+            if (gameOverPanel != null) gameOverPanel.SetActive(s == GameState.GameOver);
 
-            if (state == GameState.GameOver) ShowGameOver();
+            if (s == GameState.GameOver) ShowGameOver();
+            RefreshSoundIndicator();
         }
 
         private void HandleScoreUpdated(int score)
         {
-            string s = score.ToString("N0");
-            if (scoreTextTMP != null) scoreTextTMP.text = s;
-            if (scoreTextLegacy != null) scoreTextLegacy.text = s;
+            if (scoreText != null) scoreText.text = score.ToString();
         }
 
         private void ShowGameOver()
         {
             int score = ScoreManager.Instance != null ? ScoreManager.Instance.Score : 0;
-            string text = finalPrefix + score.ToString("N0") + " " + unitLabel;
-            if (finalScoreTextTMP != null) finalScoreTextTMP.text = text;
-            if (finalScoreTextLegacy != null) finalScoreTextLegacy.text = text;
+            if (finalScoreText != null) finalScoreText.text = score.ToString();
         }
 
-        private IEnumerator PromptPulse()
+        private void RefreshSoundIndicator()
         {
-            while (true)
-            {
-                if (promptTMP != null && readyPanel != null && readyPanel.activeSelf)
-                {
-                    float a = 0.55f + 0.45f * Mathf.Sin(Time.unscaledTime * 3.2f);
-                    Color c = promptTMP.color; c.a = a; promptTMP.color = c;
-                }
-                yield return null;
-            }
-        }
-
-        private void RefreshMuteLabel()
-        {
+            if (soundIndicator == null) return;
             bool muted = AudioManager.Instance != null && AudioManager.Instance.IsMuted;
-            string label = muted ? "SOUND OFF" : "SOUND ON";
-            if (muteLabelTMP != null) muteLabelTMP.text = label;
-            if (muteLabelLegacy != null) muteLabelLegacy.text = label;
-        }
-
-        public void OnRestartButtonClicked()
-        {
-            Time.timeScale = 1f;
-            if (GameManager.Instance != null) GameManager.Instance.RestartGame();
+            soundIndicator.text = muted ? "SOUND OFF" : "SOUND ON";
         }
     }
 }

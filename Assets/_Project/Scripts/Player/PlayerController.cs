@@ -1,4 +1,5 @@
 using UnityEngine;
+using UnityEngine.InputSystem;
 using JumpUp.Core;
 using JumpUp.Platforms;
 using JumpUp.CameraSystem;
@@ -18,10 +19,15 @@ namespace JumpUp.Player
 
         [Header("Steering")]
         [SerializeField] private float maxSpeed = 12.5f;
-        [SerializeField] private float acceleration = 95f;
+        [SerializeField] private float acceleration = 80f;
         [SerializeField] private float deceleration = 120f;
         [SerializeField] private float turnBoost = 1.8f;
-        [SerializeField] private float wrapMargin = 0.5f;
+
+        [Header("Tembok Layar")]
+        [Tooltip("Jarak sisa antara collider player dan tepi viewport.")]
+        [SerializeField] private float wallSkin = 0.02f;
+        [Tooltip("Squash visual saat membentur tembok. 1 = tanpa efek.")]
+        [Range(0.5f, 1f)][SerializeField] private float wallSquashX = 0.80f;
 
         [Header("Visual")]
         [SerializeField] private Transform visual;
@@ -38,9 +44,7 @@ namespace JumpUp.Player
         [SerializeField] private float thornShake = 0.34f;
 
         [Header("Landing")]
-        [Tooltip("Toleransi JARAK, bukan waktu. 0.05 unit ≈ 1.6 pixel.")]
         [SerializeField] private float landTolerance = 0.05f;
-        [Tooltip("Pelebaran tepi awan saat uji sejajar horizontal. 0.10 unit ≈ 3 pixel.")]
         [SerializeField] private float edgeGrace = 0.10f;
         [SerializeField] private bool debugLog = false;
 
@@ -59,7 +63,7 @@ namespace JumpUp.Player
         private float inputX, facing = 1f, animTimer, prevFeet, prevX;
         private Vector2 visualScale = Vector2.one;
         private bool dead;
-        private int frameIndex;
+        private int frameIndex, wallSide;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
         private static void ResetStatics() => Instance = null;
@@ -75,6 +79,7 @@ namespace JumpUp.Player
             rb.collisionDetectionMode = CollisionDetectionMode2D.Continuous;
             rb.interpolation = RigidbodyInterpolation2D.Interpolate;
             rb.constraints = RigidbodyConstraints2D.FreezeRotation;
+
             if (visual == null)
             {
                 Transform t = transform.Find("Visual");
@@ -83,7 +88,6 @@ namespace JumpUp.Player
             if (spriteRenderer == null && visual != null)
                 spriteRenderer = visual.GetComponent<SpriteRenderer>();
 
-            // Player tidak boleh punya Platform / Effector.
             Platform stray = GetComponent<Platform>();
             if (stray != null)
             {
@@ -131,7 +135,7 @@ namespace JumpUp.Player
             rb.bodyType = RigidbodyType2D.Dynamic;
             prevFeet = FeetY;
             prevX = rb.position.x;
-            Bounce(1f);
+            Bounce(1f, BounceSound.Normal);
         }
 
         private void Update()
@@ -141,29 +145,19 @@ namespace JumpUp.Player
             UpdateAnimation();
         }
 
+        // HANYA membaca gerak. Tidak ada start/restart/quit di sini.
         private void ReadInput()
         {
             var gm = GameManager.Instance;
-            var kb = UnityEngine.InputSystem.Keyboard.current;
-            var gp = UnityEngine.InputSystem.Gamepad.current;
-
-            if (gm != null && gm.IsReady)
-            {
-                if ((kb != null && kb.anyKey.wasPressedThisFrame) ||
-                    (gp != null && gp.buttonSouth.wasPressedThisFrame))
-                {
-                    AudioManager.Instance?.PlayStart();
-                    gm.StartGame();
-                }
-                inputX = 0f;
-                return;
-            }
             if (gm == null || !gm.IsPlaying || dead) { inputX = 0f; return; }
 
+            var kb = Keyboard.current;
+            var gp = Gamepad.current;
             float x = 0f;
+
             if (kb != null)
             {
-                if (kb.aKey.isPressed || kb.leftArrowKey.isPressed) x -= 1f;
+                if (kb.aKey.isPressed || kb.leftArrowKey.isPressed)  x -= 1f;
                 if (kb.dKey.isPressed || kb.rightArrowKey.isPressed) x += 1f;
             }
             if (gp != null)
@@ -179,7 +173,9 @@ namespace JumpUp.Player
             var gm = GameManager.Instance;
             if (gm == null || !gm.IsPlaying || dead)
             {
-                prevFeet = FeetY; prevX = rb.position.x; return;
+                prevFeet = FeetY;
+                prevX = rb.position.x;
+                return;
             }
 
             Vector2 v = rb.linearVelocity;
@@ -190,16 +186,45 @@ namespace JumpUp.Player
             v.x = Mathf.MoveTowards(v.x, target, rate * Time.fixedDeltaTime);
             rb.linearVelocity = v;
 
+            ClampToWalls();
             SweepPlatforms(prevFeet, FeetY, prevX, rb.position.x);
             prevFeet = FeetY;
             prevX = rb.position.x;
 
             ScoreManager.Instance?.ReportHeight(FeetY);
-            Wrap();
         }
 
-        // Uji sapuan: vertikal memakai interval (kebal tunneling),
-        // horizontal memakai gabungan posisi lama+baru player DAN platform.
+        // Tembok kiri & kanan. Pemain berhenti di tepi viewport, tidak menembus.
+        private void ClampToWalls()
+        {
+            var cam = CameraFollow.Instance;
+            if (cam == null) return;
+
+            float halfW = HalfW;
+            float min = cam.LeftBoundX + halfW + wallSkin;
+            float max = cam.RightBoundX - halfW - wallSkin;
+            if (max < min) { float mid = (min + max) * 0.5f; min = mid; max = mid; }
+
+            Vector2 p = rb.position;
+            if (p.x >= min && p.x <= max) { wallSide = 0; return; }
+
+            int side = p.x < min ? -1 : 1;
+
+            Vector2 v = rb.linearVelocity;
+            if ((side < 0 && v.x < 0f) || (side > 0 && v.x > 0f)) v.x = 0f;
+            rb.linearVelocity = v;
+
+            p.x = side < 0 ? min : max;
+            rb.position = p;
+
+            if (wallSide != side)
+            {
+                wallSide = side;
+                visualScale = new Vector2(wallSquashX, 2f - wallSquashX);
+                if (debugLog) Debug.Log($"[Wall] membentur sisi {(side < 0 ? "kiri" : "kanan")} di x={p.x:F2}");
+            }
+        }
+
         private void SweepPlatforms(float fromFeet, float toFeet, float fromX, float toX)
         {
             if (dead) return;
@@ -262,13 +287,24 @@ namespace JumpUp.Player
             prevFeet = FeetY;
 
             CameraFollow.Instance?.NotifyLanding(top);
-            ScoreManager.Instance?.ReportLanding(top);         
-            Bounce(p.BounceMultiplier);
+            ScoreManager.Instance?.ReportLanding(top);
+            Bounce(p.BounceMultiplier, ToBounceSound(p.Type));
             p.OnBounced();
 
             if (debugLog)
                 Debug.Log($"[Land] {p.name} type={p.Type} top={top:F3} " +
                           $"from={fromFeet:F3} to={toFeet:F3} mult={p.BounceMultiplier:F2}");
+        }
+
+        private static BounceSound ToBounceSound(PlatformType t)
+        {
+            switch (t)
+            {
+                case PlatformType.Mushroom:  return BounceSound.Mushroom;
+                case PlatformType.Moving:    return BounceSound.Moving;
+                case PlatformType.Vanishing: return BounceSound.Vanishing;
+                default:                     return BounceSound.Normal;
+            }
         }
 
         private void KillByThorn(Platform p)
@@ -288,17 +324,7 @@ namespace JumpUp.Player
             if (plat != null && plat.IsDeadly) KillByThorn(plat);
         }
 
-        private void Wrap()
-        {
-            var cam = CameraFollow.Instance;
-            if (cam == null) return;
-            Vector2 p = rb.position;
-            float l = cam.LeftBoundX - wrapMargin, r = cam.RightBoundX + wrapMargin;
-            if (p.x < l) { p.x = r - 0.01f; rb.position = p; prevX = p.x; }
-            else if (p.x > r) { p.x = l + 0.01f; rb.position = p; prevX = p.x; }
-        }
-
-        private void Bounce(float mult)
+        private void Bounce(float mult, BounceSound sound)
         {
             Vector2 v = rb.linearVelocity;
             v.y = bounceVelocity * mult;
@@ -306,7 +332,7 @@ namespace JumpUp.Player
             visualScale = new Vector2(0.78f, 1.28f);
             frameIndex = 0;
             animTimer = 0f;
-            AudioManager.Instance?.PlayBounce(mult > 1.05f);
+            AudioManager.Instance?.PlayBounce(sound);
         }
 
         private void UpdateVisuals()
