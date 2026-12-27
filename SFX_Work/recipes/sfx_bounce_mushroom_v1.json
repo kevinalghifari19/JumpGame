@@ -1,0 +1,224 @@
+{
+  "name": "sfx_bounce_mushroom_v1",
+  "sample_rate": 48000,
+  "qa_profile": "game_ui",
+  "_comment": "v1 Super-Bouncy Mushroom Cloud Boing — deeper elastic springiness, tuned for F major with AudioManager Mushroom 1.12x pitch multiplier in mind.",
+  "buses": {
+    "cushion": {
+      "gain_db": -4.0,
+      "chain": [
+        { "op": "highpass", "freq": 115 },
+        { "op": "lowpass", "freq": 2300 },
+        { "op": "reverb", "room_size": 0.16, "damping": 0.78, "wet_level": 0.09, "dry_level": 0.96, "width": 0.40, "tail_s": 0.22 }
+      ]
+    },
+    "elastic": {
+      "gain_db": 0.0,
+      "chain": [
+        { "op": "highpass", "freq": 115 },
+        { "op": "lowpass", "freq": 4900 },
+        { "op": "peak", "freq": 250, "db": -2.5, "q": 1.4 },
+        { "op": "saturate", "drive_db": 2.8 },
+        { "op": "compress", "threshold_db": -15.5, "ratio": 2.8, "attack_ms": 4.0, "release_ms": 85.0 },
+        { "op": "reverb", "room_size": 0.20, "damping": 0.72, "wet_level": 0.13, "dry_level": 0.94, "width": 0.50, "tail_s": 0.28 }
+      ]
+    },
+    "spring": {
+      "gain_db": -7.5,
+      "chain": [
+        { "op": "highpass", "freq": 420 },
+        { "op": "lowpass", "freq": 4200 },
+        { "op": "reverb", "room_size": 0.22, "damping": 0.68, "wet_level": 0.14, "dry_level": 0.93, "width": 0.55, "tail_s": 0.28 }
+      ]
+    }
+  },
+  "layers": [
+    {
+      "name": "01_MushroomCushion_PillowFlump",
+      "bus": "cushion",
+      "peak_at": 0.016,
+      "auto_trim_lead": true,
+      "gain_db": 0.0,
+      "source": {
+        "gen": "sample",
+        "path": "D:/Users/User/Documents/GitHub/JumpGame/SFX_Work/foley_bank/fs728541.wav",
+        "name": "Pillow Flump",
+        "url": "https://freesound.org/people/trinitrotoluenedev/sounds/728541/",
+        "creator": "trinitrotoluenedev",
+        "license": "CC0 1.0",
+        "start": 0.0,
+        "dur": 0.22,
+        "pitch_st": -1.0
+      },
+      "chain": [
+        { "op": "normalize", "peak_db": -1.0 },
+        { "op": "fade", "in_ms": 2.0, "out_ms": 80 }
+      ]
+    },
+    {
+      "name": "02_BalloonBounce_Deep",
+      "bus": "elastic",
+      "peak_at": 0.022,
+      "auto_trim_lead": true,
+      "gain_db": -0.8,
+      "source": {
+        "gen": "sample",
+        "path": "D:/Users/User/Documents/GitHub/JumpGame/SFX_Work/foley_bank/fs878410.wav",
+        "name": "Balloon hit",
+        "url": "https://freesound.org/people/debbicar/sounds/878410/",
+        "creator": "debbicar",
+        "license": "CC0 1.0",
+        "start": 0.0,
+        "dur": 0.30,
+        "pitch_st": 0.0
+      },
+      "chain": [
+        { "op": "normalize", "peak_db": -1.0 },
+        { "op": "lowpass", "freq": 2300 },
+        { "op": "fade", "in_ms": 1.5, "out_ms": 100 }
+      ]
+    },
+    {
+      "name": "03_ElasticBand_F3",
+      "bus": "elastic",
+      "peak_at": 0.028,
+      "auto_trim_lead": true,
+      "gain_db": -4.0,
+      "source": {
+        "gen": "sample",
+        "path": "D:/Users/User/Documents/GitHub/JumpGame/SFX_Work/foley_bank/fs708182.wav",
+        "name": "Elastic band c note",
+        "url": "https://freesound.org/people/mudflea2/sounds/708182/",
+        "creator": "mudflea2",
+        "license": "CC0 1.0",
+        "start": 0.0,
+        "dur": 0.22,
+        "pitch_st": 5.0
+      },
+      "chain": [
+        { "op": "normalize", "peak_db": -1.0 },
+        { "op": "fade", "in_ms": 1.5, "out_ms": 70 }
+      ]
+    },
+    {
+      "name": "04_RisingBoing_Big",
+      "bus": "elastic",
+      "peak_at": 0.068,
+      "auto_trim_lead": true,
+      "gain_db": 0.0,
+      "source": {
+        "gen": "sample",
+        "path": "D:/Users/User/Documents/GitHub/JumpGame/SFX_Work/foley_bank/fs614749.wav",
+        "name": "Boing.flac",
+        "url": "https://freesound.org/people/Hajisounds/sounds/614749/",
+        "creator": "Hajisounds",
+        "license": "CC0 1.0",
+        "start": 0.0,
+        "dur": 0.20,
+        "pitch_st": 2.0
+      },
+      "chain": [
+        { "op": "normalize", "peak_db": -1.0 },
+        { "op": "fade", "in_ms": 3.0, "out_ms": 70 }
+      ]
+    },
+    {
+      "name": "05_JawHarp_Boing_Spring",
+      "bus": "elastic",
+      "peak_at": 0.064,
+      "auto_trim_lead": true,
+      "gain_db": -4.2,
+      "source": {
+        "gen": "sample",
+        "path": "D:/Users/User/Documents/GitHub/JumpGame/SFX_Work/foley_bank/fs540788.wav",
+        "name": "Boing 1",
+        "url": "https://freesound.org/people/magnuswaker/sounds/540788/",
+        "creator": "magnuswaker",
+        "license": "CC0 1.0",
+        "start": 0.0,
+        "dur": 0.34,
+        "pitch_st": 0.0
+      },
+      "chain": [
+        { "op": "normalize", "peak_db": -1.0 },
+        { "op": "lowpass", "freq": 4200 },
+        { "op": "fade", "in_ms": 3.0, "out_ms": 130 }
+      ]
+    },
+    {
+      "name": "06_MouthBoing_Rich",
+      "bus": "elastic",
+      "peak_at": 0.090,
+      "auto_trim_lead": true,
+      "gain_db": -3.5,
+      "source": {
+        "gen": "sample",
+        "path": "D:/Users/User/Documents/GitHub/JumpGame/SFX_Work/foley_bank/fs543641.wav",
+        "name": "Funny Boing",
+        "url": "https://freesound.org/people/se2001/sounds/543641/",
+        "creator": "se2001",
+        "license": "CC0 1.0",
+        "start": 0.0,
+        "dur": 0.34,
+        "pitch_st": 2.0
+      },
+      "chain": [
+        { "op": "normalize", "peak_db": -1.0 },
+        { "op": "highpass", "freq": 170 },
+        { "op": "lowpass", "freq": 3500 },
+        { "op": "fade", "in_ms": 4.0, "out_ms": 140 }
+      ]
+    },
+    {
+      "name": "07_CoilSpring_Tail",
+      "bus": "spring",
+      "peak_at": 0.088,
+      "auto_trim_lead": true,
+      "gain_db": -1.5,
+      "source": {
+        "gen": "sample",
+        "path": "D:/Users/User/Documents/GitHub/JumpGame/SFX_Work/foley_bank/fs472477.wav",
+        "name": "battery compartment spring 02.wav",
+        "url": "https://freesound.org/people/denalwa/sounds/472477/",
+        "creator": "denalwa",
+        "license": "CC0 1.0",
+        "start": 0.0,
+        "dur": 0.34,
+        "pitch_st": -2.0
+      },
+      "chain": [
+        { "op": "normalize", "peak_db": -1.0 },
+        { "op": "fade", "in_ms": 3.0, "out_ms": 140 }
+      ]
+    },
+    {
+      "name": "08_MouthPop_Lift",
+      "bus": "spring",
+      "peak_at": 0.030,
+      "auto_trim_lead": true,
+      "gain_db": -0.5,
+      "source": {
+        "gen": "sample",
+        "path": "D:/Users/User/Documents/GitHub/JumpGame/SFX_Work/foley_bank/fs323741.wav",
+        "name": "mouth pop.wav",
+        "url": "https://freesound.org/people/Reitanna/sounds/323741/",
+        "creator": "Reitanna",
+        "license": "CC0 1.0",
+        "start": 0.0,
+        "dur": 0.09,
+        "pitch_st": 4.0
+      },
+      "chain": [
+        { "op": "normalize", "peak_db": -1.0 },
+        { "op": "fade", "in_ms": 1.0, "out_ms": 30 }
+      ]
+    }
+  ],
+  "master": {
+    "target_peak_db": -3.5,
+    "true_peak_ceiling_db": -1.2,
+    "chain": [
+      { "op": "trim_silence", "threshold_db": -58, "pad_end_ms": 22 }
+    ]
+  }
+}

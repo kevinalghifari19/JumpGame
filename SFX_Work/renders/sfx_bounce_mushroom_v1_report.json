@@ -1,0 +1,110 @@
+{
+  "layer_count": 8,
+  "layers": [
+    {
+      "name": "01_MushroomCushion_PillowFlump",
+      "bus": "cushion",
+      "start_s": 0.0,
+      "peak_at_s": 0.016,
+      "actual_peak_s": 0.016,
+      "trimmed_lead_ms": 0.0,
+      "source_file": "D:\\Users\\User\\Documents\\GitHub\\JumpGame\\SFX_Work\\foley_bank\\fs728541.wav",
+      "source_name": "Pillow Flump",
+      "source_url": "https://freesound.org/people/trinitrotoluenedev/sounds/728541/",
+      "creator": "trinitrotoluenedev",
+      "license": "CC0 1.0"
+    },
+    {
+      "name": "02_BalloonBounce_Deep",
+      "bus": "elastic",
+      "start_s": 0.0135,
+      "peak_at_s": 0.022,
+      "actual_peak_s": 0.022,
+      "trimmed_lead_ms": 0.0,
+      "source_file": "D:\\Users\\User\\Documents\\GitHub\\JumpGame\\SFX_Work\\foley_bank\\fs878410.wav",
+      "source_name": "Balloon hit",
+      "source_url": "https://freesound.org/people/debbicar/sounds/878410/",
+      "creator": "debbicar",
+      "license": "CC0 1.0"
+    },
+    {
+      "name": "03_ElasticBand_F3",
+      "bus": "elastic",
+      "start_s": 0.0217,
+      "peak_at_s": 0.028,
+      "actual_peak_s": 0.028,
+      "trimmed_lead_ms": 0.0,
+      "source_file": "D:\\Users\\User\\Documents\\GitHub\\JumpGame\\SFX_Work\\foley_bank\\fs708182.wav",
+      "source_name": "Elastic band c note",
+      "source_url": "https://freesound.org/people/mudflea2/sounds/708182/",
+      "creator": "mudflea2",
+      "license": "CC0 1.0"
+    },
+    {
+      "name": "04_RisingBoing_Big",
+      "bus": "elastic",
+      "start_s": 0.0486,
+      "peak_at_s": 0.068,
+      "actual_peak_s": 0.068,
+      "trimmed_lead_ms": 0.0,
+      "source_file": "D:\\Users\\User\\Documents\\GitHub\\JumpGame\\SFX_Work\\foley_bank\\fs614749.wav",
+      "source_name": "Boing.flac",
+      "source_url": "https://freesound.org/people/Hajisounds/sounds/614749/",
+      "creator": "Hajisounds",
+      "license": "CC0 1.0"
+    },
+    {
+      "name": "05_JawHarp_Boing_Spring",
+      "bus": "elastic",
+      "start_s": 0.0012,
+      "peak_at_s": 0.064,
+      "actual_peak_s": 0.064,
+      "trimmed_lead_ms": 0.0,
+      "source_file": "D:\\Users\\User\\Documents\\GitHub\\JumpGame\\SFX_Work\\foley_bank\\fs540788.wav",
+      "source_name": "Boing 1",
+      "source_url": "https://freesound.org/people/magnuswaker/sounds/540788/",
+      "creator": "magnuswaker",
+      "license": "CC0 1.0"
+    },
+    {
+      "name": "06_MouthBoing_Rich",
+      "bus": "elastic",
+      "start_s": 0.0,
+      "peak_at_s": 0.09,
+      "actual_peak_s": 0.09,
+      "trimmed_lead_ms": 0.0,
+      "source_file": "D:\\Users\\User\\Documents\\GitHub\\JumpGame\\SFX_Work\\foley_bank\\fs543641.wav",
+      "source_name": "Funny Boing",
+      "source_url": "https://freesound.org/people/se2001/sounds/543641/",
+      "creator": "se2001",
+      "license": "CC0 1.0"
+    },
+    {
+      "name": "07_CoilSpring_Tail",
+      "bus": "spring",
+      "start_s": 0.0791,
+      "peak_at_s": 0.088,
+      "actual_peak_s": 0.088,
+      "trimmed_lead_ms": 0.96,
+      "source_file": "D:\\Users\\User\\Documents\\GitHub\\JumpGame\\SFX_Work\\foley_bank\\fs472477.wav",
+      "source_name": "battery compartment spring 02.wav",
+      "source_url": "https://freesound.org/people/denalwa/sounds/472477/",
+      "creator": "denalwa",
+      "license": "CC0 1.0"
+    },
+    {
+      "name": "08_MouthPop_Lift",
+      "bus": "spring",
+      "start_s": 0.0,
+      "peak_at_s": 0.03,
+      "actual_peak_s": 0.03,
+      "trimmed_lead_ms": 3.67,
+      "source_file": "D:\\Users\\User\\Documents\\GitHub\\JumpGame\\SFX_Work\\foley_bank\\fs323741.wav",
+      "source_name": "mouth pop.wav",
+      "source_url": "https://freesound.org/people/Reitanna/sounds/323741/",
+      "creator": "Reitanna",
+      "license": "CC0 1.0"
+    }
+  ],
+  "missing_credits": []
+}

@@ -2344,13 +2344,13 @@ MonoBehaviour:
   bgmFadeSpeed: 2.5
   pausedDuck: 0.35
   gameOverDuck: 0.55
-  bounceNormal: {fileID: 0}
-  bounceMushroom: {fileID: 0}
-  bounceMoving: {fileID: 0}
-  bounceVanishing: {fileID: 0}
-  bounceFallback: {fileID: 0}
+  bounceNormal: {fileID: 8300000, guid: a17e4c92b03f4d8e9c5a712b83d4f011, type: 3}
+  bounceMushroom: {fileID: 8300000, guid: b28f5da3c1404e9fad6b823c94e50122, type: 3}
+  bounceMoving: {fileID: 8300000, guid: a17e4c92b03f4d8e9c5a712b83d4f011, type: 3}
+  bounceVanishing: {fileID: 8300000, guid: a17e4c92b03f4d8e9c5a712b83d4f011, type: 3}
+  bounceFallback: {fileID: 8300000, guid: a17e4c92b03f4d8e9c5a712b83d4f011, type: 3}
   thornHit: {fileID: 0}
-  deathFall: {fileID: 0}
+  deathFall: {fileID: 8300000, guid: 568b272bc5304550b0ba1b41674bb573, type: 3}
   gameStart: {fileID: 0}
   uiClick: {fileID: 0}
   sfxVolume: 0.75

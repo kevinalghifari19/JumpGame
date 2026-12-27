@@ -1,0 +1,28 @@
+{
+  "source": "freesound",
+  "freesound_id": 691804,
+  "title": "G4 hard - kalimba",
+  "source_url": "https://freesound.org/people/hollandm/sounds/691804/",
+  "creator": "hollandm",
+  "license": "http://creativecommons.org/publicdomain/zero/1.0/",
+  "original_type": "wav",
+  "samplerate": 44100.0,
+  "bitdepth": 16,
+  "is_original_file": true,
+  "is_verified_real_foley": true,
+  "tags": [
+    "african",
+    "g4",
+    "instrument",
+    "kalimba",
+    "mbira",
+    "metal",
+    "musical-instrument",
+    "plucked",
+    "thumb-piano",
+    "tines",
+    "ting",
+    "tink"
+  ],
+  "description": "The note of G4 played on a Kalimba\n\nRecorded using both a microphone (AKG P220) and the kalimba's inbuilt pickup in Ableton Live Suite 11\n\nVelocity: loud"
+}

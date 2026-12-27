@@ -1,0 +1,22 @@
+{
+  "source": "freesound",
+  "freesound_id": 652615,
+  "title": "WOOD.wav",
+  "source_url": "https://freesound.org/people/Krokulator/sounds/652615/",
+  "creator": "Krokulator",
+  "license": "http://creativecommons.org/publicdomain/zero/1.0/",
+  "original_type": "wav",
+  "samplerate": 44100.0,
+  "bitdepth": 16,
+  "is_original_file": true,
+  "is_verified_real_foley": true,
+  "tags": [
+    "hit",
+    "knock",
+    "short",
+    "tap",
+    "wood",
+    "wooden"
+  ],
+  "description": "A very short sound, which sounds like a wood hit."
+}

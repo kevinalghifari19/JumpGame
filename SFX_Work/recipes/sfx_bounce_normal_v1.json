@@ -1,0 +1,202 @@
+{
+  "name": "sfx_bounce_normal_v1",
+  "sample_rate": 48000,
+  "qa_profile": "game_ui",
+  "_comment": "v1 Cozy Cute Cloud Bounce ('boing') — 100% real recorded CC0 foley tuned harmoniously to F major (BGM_JumUp_Loop.mp3).",
+  "buses": {
+    "cushion": {
+      "gain_db": -5.0,
+      "chain": [
+        { "op": "highpass", "freq": 130 },
+        { "op": "lowpass", "freq": 2400 },
+        { "op": "reverb", "room_size": 0.14, "damping": 0.78, "wet_level": 0.08, "dry_level": 0.96, "width": 0.38, "tail_s": 0.18 }
+      ]
+    },
+    "elastic": {
+      "gain_db": 0.0,
+      "chain": [
+        { "op": "highpass", "freq": 125 },
+        { "op": "lowpass", "freq": 4600 },
+        { "op": "peak", "freq": 260, "db": -2.5, "q": 1.4 },
+        { "op": "saturate", "drive_db": 2.0 },
+        { "op": "compress", "threshold_db": -16.0, "ratio": 2.5, "attack_ms": 4.0, "release_ms": 75.0 },
+        { "op": "reverb", "room_size": 0.16, "damping": 0.74, "wet_level": 0.11, "dry_level": 0.95, "width": 0.45, "tail_s": 0.22 }
+      ]
+    },
+    "pop": {
+      "gain_db": -8.0,
+      "chain": [
+        { "op": "highpass", "freq": 420 },
+        { "op": "lowpass", "freq": 6800 },
+        { "op": "reverb", "room_size": 0.15, "damping": 0.70, "wet_level": 0.12, "dry_level": 0.94, "width": 0.50, "tail_s": 0.16 }
+      ]
+    }
+  },
+  "layers": [
+    {
+      "name": "01_CloudCushion_PillowHit",
+      "bus": "cushion",
+      "peak_at": 0.014,
+      "auto_trim_lead": true,
+      "gain_db": 0.0,
+      "source": {
+        "gen": "sample",
+        "path": "D:/Users/User/Documents/GitHub/JumpGame/SFX_Work/foley_bank/fs872227.wav",
+        "name": "Soft Impact - Pillow Hit",
+        "url": "https://freesound.org/people/KoimeMatsuchiya/sounds/872227/",
+        "creator": "KoimeMatsuchiya",
+        "license": "CC0 1.0",
+        "start": 0.0,
+        "dur": 0.18,
+        "pitch_st": 0.5
+      },
+      "chain": [
+        { "op": "normalize", "peak_db": -1.0 },
+        { "op": "fade", "in_ms": 2.0, "out_ms": 65 }
+      ]
+    },
+    {
+      "name": "02_BalloonBounce_F3",
+      "bus": "elastic",
+      "peak_at": 0.018,
+      "auto_trim_lead": true,
+      "gain_db": -1.5,
+      "source": {
+        "gen": "sample",
+        "path": "D:/Users/User/Documents/GitHub/JumpGame/SFX_Work/foley_bank/fs878410.wav",
+        "name": "Balloon hit",
+        "url": "https://freesound.org/people/debbicar/sounds/878410/",
+        "creator": "debbicar",
+        "license": "CC0 1.0",
+        "start": 0.0,
+        "dur": 0.24,
+        "pitch_st": 0.0
+      },
+      "chain": [
+        { "op": "normalize", "peak_db": -1.0 },
+        { "op": "lowpass", "freq": 2200 },
+        { "op": "fade", "in_ms": 1.5, "out_ms": 85 }
+      ]
+    },
+    {
+      "name": "03_ElasticBand_C3",
+      "bus": "elastic",
+      "peak_at": 0.022,
+      "auto_trim_lead": true,
+      "gain_db": -6.5,
+      "source": {
+        "gen": "sample",
+        "path": "D:/Users/User/Documents/GitHub/JumpGame/SFX_Work/foley_bank/fs708182.wav",
+        "name": "Elastic band c note",
+        "url": "https://freesound.org/people/mudflea2/sounds/708182/",
+        "creator": "mudflea2",
+        "license": "CC0 1.0",
+        "start": 0.0,
+        "dur": 0.16,
+        "pitch_st": 0.0
+      },
+      "chain": [
+        { "op": "normalize", "peak_db": -1.0 },
+        { "op": "fade", "in_ms": 1.5, "out_ms": 55 }
+      ]
+    },
+    {
+      "name": "04_RisingBoing_Core",
+      "bus": "elastic",
+      "peak_at": 0.056,
+      "auto_trim_lead": true,
+      "gain_db": -0.5,
+      "source": {
+        "gen": "sample",
+        "path": "D:/Users/User/Documents/GitHub/JumpGame/SFX_Work/foley_bank/fs614749.wav",
+        "name": "Boing.flac",
+        "url": "https://freesound.org/people/Hajisounds/sounds/614749/",
+        "creator": "Hajisounds",
+        "license": "CC0 1.0",
+        "start": 0.0,
+        "dur": 0.16,
+        "pitch_st": 0.5
+      },
+      "chain": [
+        { "op": "normalize", "peak_db": -1.0 },
+        { "op": "fade", "in_ms": 3.0, "out_ms": 55 }
+      ]
+    },
+    {
+      "name": "05_JawHarp_Boing_Soft",
+      "bus": "elastic",
+      "peak_at": 0.052,
+      "auto_trim_lead": true,
+      "gain_db": -6.8,
+      "source": {
+        "gen": "sample",
+        "path": "D:/Users/User/Documents/GitHub/JumpGame/SFX_Work/foley_bank/fs540788.wav",
+        "name": "Boing 1",
+        "url": "https://freesound.org/people/magnuswaker/sounds/540788/",
+        "creator": "magnuswaker",
+        "license": "CC0 1.0",
+        "start": 0.0,
+        "dur": 0.24,
+        "pitch_st": -2.0
+      },
+      "chain": [
+        { "op": "normalize", "peak_db": -1.0 },
+        { "op": "lowpass", "freq": 3600 },
+        { "op": "fade", "in_ms": 3.0, "out_ms": 95 }
+      ]
+    },
+    {
+      "name": "06_MouthBoing_C4",
+      "bus": "elastic",
+      "peak_at": 0.072,
+      "auto_trim_lead": true,
+      "gain_db": -4.8,
+      "source": {
+        "gen": "sample",
+        "path": "D:/Users/User/Documents/GitHub/JumpGame/SFX_Work/foley_bank/fs543641.wav",
+        "name": "Funny Boing",
+        "url": "https://freesound.org/people/se2001/sounds/543641/",
+        "creator": "se2001",
+        "license": "CC0 1.0",
+        "start": 0.0,
+        "dur": 0.26,
+        "pitch_st": 0.0
+      },
+      "chain": [
+        { "op": "normalize", "peak_db": -1.0 },
+        { "op": "highpass", "freq": 170 },
+        { "op": "lowpass", "freq": 3100 },
+        { "op": "fade", "in_ms": 4.0, "out_ms": 110 }
+      ]
+    },
+    {
+      "name": "07_MouthPop_C6",
+      "bus": "pop",
+      "peak_at": 0.026,
+      "auto_trim_lead": true,
+      "gain_db": -1.0,
+      "source": {
+        "gen": "sample",
+        "path": "D:/Users/User/Documents/GitHub/JumpGame/SFX_Work/foley_bank/fs323741.wav",
+        "name": "mouth pop.wav",
+        "url": "https://freesound.org/people/Reitanna/sounds/323741/",
+        "creator": "Reitanna",
+        "license": "CC0 1.0",
+        "start": 0.0,
+        "dur": 0.08,
+        "pitch_st": -0.9
+      },
+      "chain": [
+        { "op": "normalize", "peak_db": -1.0 },
+        { "op": "fade", "in_ms": 1.0, "out_ms": 28 }
+      ]
+    }
+  ],
+  "master": {
+    "target_peak_db": -4.8,
+    "true_peak_ceiling_db": -1.2,
+    "chain": [
+      { "op": "trim_silence", "threshold_db": -58, "pad_end_ms": 18 }
+    ]
+  }
+}

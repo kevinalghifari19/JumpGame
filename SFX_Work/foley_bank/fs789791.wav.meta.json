@@ -1,0 +1,25 @@
+{
+  "source": "freesound",
+  "freesound_id": 789791,
+  "title": "Pop 2",
+  "source_url": "https://freesound.org/people/quatricise/sounds/789791/",
+  "creator": "quatricise",
+  "license": "http://creativecommons.org/publicdomain/zero/1.0/",
+  "original_type": "wav",
+  "samplerate": 44100.0,
+  "bitdepth": 32,
+  "is_original_file": true,
+  "is_verified_real_foley": true,
+  "tags": [
+    "beatbox",
+    "cute",
+    "drums",
+    "improv",
+    "mouth",
+    "perc",
+    "percussion",
+    "plop",
+    "pop"
+  ],
+  "description": "Simple pop sound. Can be used for anything. I recorded this with my mouth but let's not think about such obscenities."
+}
