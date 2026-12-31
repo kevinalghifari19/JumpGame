@@ -1,0 +1,120 @@
+[
+  {
+    "file": "D:\\Users\\User\\Documents\\GitHub\\JumpGame\\SFX_Project_PBL\\01_Raw_Bfxr2\\cloud_moving_slide.wav",
+    "name": "cloud_moving_slide.wav",
+    "dur_s": 0.26,
+    "onset_ms": 15.3,
+    "peak_ms": 188.7,
+    "peak_dbfs": -22.13,
+    "cent_hz": 1716.0,
+    "flatness": 0.07364,
+    "low_pct": 15.6,
+    "mid_pct": 64.1,
+    "hi_pct": 19.0,
+    "flags": []
+  },
+  {
+    "file": "D:\\Users\\User\\Documents\\GitHub\\JumpGame\\SFX_Project_PBL\\01_Raw_Bfxr2\\cloud_moving_zip.wav",
+    "name": "cloud_moving_zip.wav",
+    "dur_s": 0.101,
+    "onset_ms": 0.1,
+    "peak_ms": 1.6,
+    "peak_dbfs": -11.19,
+    "cent_hz": 146.0,
+    "flatness": 5e-05,
+    "low_pct": 0.3,
+    "mid_pct": 98.7,
+    "hi_pct": 0.9,
+    "flags": []
+  },
+  {
+    "file": "D:\\Users\\User\\Documents\\GitHub\\JumpGame\\SFX_Project_PBL\\01_Raw_Bfxr2\\cloud_mushroom_boing.wav",
+    "name": "cloud_mushroom_boing.wav",
+    "dur_s": 0.425,
+    "onset_ms": 0.1,
+    "peak_ms": 207.1,
+    "peak_dbfs": -10.5,
+    "cent_hz": 3429.0,
+    "flatness": 0.02978,
+    "low_pct": 0.0,
+    "mid_pct": 29.1,
+    "hi_pct": 66.9,
+    "flags": []
+  },
+  {
+    "file": "D:\\Users\\User\\Documents\\GitHub\\JumpGame\\SFX_Project_PBL\\01_Raw_Bfxr2\\cloud_mushroom_sparkle.wav",
+    "name": "cloud_mushroom_sparkle.wav",
+    "dur_s": 0.352,
+    "onset_ms": 0.0,
+    "peak_ms": 15.1,
+    "peak_dbfs": -11.57,
+    "cent_hz": 1542.0,
+    "flatness": 2e-05,
+    "low_pct": 0.0,
+    "mid_pct": 99.3,
+    "hi_pct": 0.0,
+    "flags": [
+      "TONAL_RISK_CHECK_META"
+    ]
+  },
+  {
+    "file": "D:\\Users\\User\\Documents\\GitHub\\JumpGame\\SFX_Project_PBL\\01_Raw_Bfxr2\\cloud_normal_boing.wav",
+    "name": "cloud_normal_boing.wav",
+    "dur_s": 0.345,
+    "onset_ms": 0.1,
+    "peak_ms": 121.1,
+    "peak_dbfs": -11.84,
+    "cent_hz": 1314.0,
+    "flatness": 1e-05,
+    "low_pct": 0.0,
+    "mid_pct": 98.4,
+    "hi_pct": 1.1,
+    "flags": [
+      "TONAL_RISK_CHECK_META"
+    ]
+  },
+  {
+    "file": "D:\\Users\\User\\Documents\\GitHub\\JumpGame\\SFX_Project_PBL\\01_Raw_Bfxr2\\cloud_normal_puff.wav",
+    "name": "cloud_normal_puff.wav",
+    "dur_s": 0.55,
+    "onset_ms": 1.5,
+    "peak_ms": 96.4,
+    "peak_dbfs": -25.79,
+    "cent_hz": 1420.0,
+    "flatness": 0.06151,
+    "low_pct": 22.9,
+    "mid_pct": 60.3,
+    "hi_pct": 15.9,
+    "flags": []
+  },
+  {
+    "file": "D:\\Users\\User\\Documents\\GitHub\\JumpGame\\SFX_Project_PBL\\01_Raw_Bfxr2\\cloud_vanishing_boing.wav",
+    "name": "cloud_vanishing_boing.wav",
+    "dur_s": 0.369,
+    "onset_ms": 0.1,
+    "peak_ms": 42.8,
+    "peak_dbfs": -11.82,
+    "cent_hz": 586.0,
+    "flatness": 0.0,
+    "low_pct": 0.0,
+    "mid_pct": 99.9,
+    "hi_pct": 0.0,
+    "flags": [
+      "TONAL_RISK_CHECK_META"
+    ]
+  },
+  {
+    "file": "D:\\Users\\User\\Documents\\GitHub\\JumpGame\\SFX_Project_PBL\\01_Raw_Bfxr2\\cloud_vanishing_shimmer.wav",
+    "name": "cloud_vanishing_shimmer.wav",
+    "dur_s": 0.351,
+    "onset_ms": 0.1,
+    "peak_ms": 5.4,
+    "peak_dbfs": -11.54,
+    "cent_hz": 1741.0,
+    "flatness": 0.00068,
+    "low_pct": 0.0,
+    "mid_pct": 98.2,
+    "hi_pct": 0.8,
+    "flags": []
+  }
+]

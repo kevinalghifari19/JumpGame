@@ -2344,11 +2344,11 @@ MonoBehaviour:
   bgmFadeSpeed: 2.5
   pausedDuck: 0.35
   gameOverDuck: 0.55
-  bounceNormal: {fileID: 8300000, guid: a17e4c92b03f4d8e9c5a712b83d4f011, type: 3}
-  bounceMushroom: {fileID: 8300000, guid: b28f5da3c1404e9fad6b823c94e50122, type: 3}
-  bounceMoving: {fileID: 8300000, guid: a17e4c92b03f4d8e9c5a712b83d4f011, type: 3}
-  bounceVanishing: {fileID: 8300000, guid: a17e4c92b03f4d8e9c5a712b83d4f011, type: 3}
-  bounceFallback: {fileID: 8300000, guid: a17e4c92b03f4d8e9c5a712b83d4f011, type: 3}
+  bounceNormal: {fileID: 8300000, guid: c31a7e24d0514b8fa12c9034e5f61001, type: 3}
+  bounceMushroom: {fileID: 8300000, guid: d42b8f35e1624c90b23da145f6072002, type: 3}
+  bounceMoving: {fileID: 8300000, guid: e53c9046f2734da1c34eb25607183003, type: 3}
+  bounceVanishing: {fileID: 8300000, guid: f64da15703844eb2d45fc36718294004, type: 3}
+  bounceFallback: {fileID: 8300000, guid: c31a7e24d0514b8fa12c9034e5f61001, type: 3}
   thornHit: {fileID: 0}
   deathFall: {fileID: 8300000, guid: 568b272bc5304550b0ba1b41674bb573, type: 3}
   gameStart: {fileID: 0}

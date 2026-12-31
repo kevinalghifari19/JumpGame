@@ -1,0 +1,64 @@
+[
+  {
+    "file": "D:\\Users\\User\\Documents\\GitHub\\JumpGame\\SFX_Project_PBL\\03_Final_SFX\\sfx_cloud_moving.wav",
+    "name": "sfx_cloud_moving.wav",
+    "dur_s": 0.238,
+    "onset_ms": 0.2,
+    "peak_ms": 3.9,
+    "peak_dbfs": -5.0,
+    "cent_hz": 1116.0,
+    "flatness": 0.00049,
+    "low_pct": 1.0,
+    "mid_pct": 86.0,
+    "hi_pct": 13.0,
+    "flags": []
+  },
+  {
+    "file": "D:\\Users\\User\\Documents\\GitHub\\JumpGame\\SFX_Project_PBL\\03_Final_SFX\\sfx_cloud_mushroom.wav",
+    "name": "sfx_cloud_mushroom.wav",
+    "dur_s": 0.46,
+    "onset_ms": 0.7,
+    "peak_ms": 218.7,
+    "peak_dbfs": -3.99,
+    "cent_hz": 1060.0,
+    "flatness": 0.0,
+    "low_pct": 0.0,
+    "mid_pct": 96.7,
+    "hi_pct": 3.3,
+    "flags": [
+      "TONAL_RISK_CHECK_META"
+    ]
+  },
+  {
+    "file": "D:\\Users\\User\\Documents\\GitHub\\JumpGame\\SFX_Project_PBL\\03_Final_SFX\\sfx_cloud_normal.wav",
+    "name": "sfx_cloud_normal.wav",
+    "dur_s": 0.34,
+    "onset_ms": 0.5,
+    "peak_ms": 53.4,
+    "peak_dbfs": -5.0,
+    "cent_hz": 603.0,
+    "flatness": 0.0,
+    "low_pct": 0.0,
+    "mid_pct": 100.0,
+    "hi_pct": 0.0,
+    "flags": [
+      "TONAL_RISK_CHECK_META"
+    ]
+  },
+  {
+    "file": "D:\\Users\\User\\Documents\\GitHub\\JumpGame\\SFX_Project_PBL\\03_Final_SFX\\sfx_cloud_vanishing.wav",
+    "name": "sfx_cloud_vanishing.wav",
+    "dur_s": 0.48,
+    "onset_ms": 1.1,
+    "peak_ms": 86.8,
+    "peak_dbfs": -4.99,
+    "cent_hz": 950.0,
+    "flatness": 1e-05,
+    "low_pct": 0.0,
+    "mid_pct": 99.8,
+    "hi_pct": 0.2,
+    "flags": [
+      "TONAL_RISK_CHECK_META"
+    ]
+  }
+]
